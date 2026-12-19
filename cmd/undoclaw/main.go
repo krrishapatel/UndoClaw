@@ -160,6 +160,11 @@ func chat(a *app) error {
 		}
 		a.gw.Handle(ctx, "cli", line, send)
 	}
+	// Input ended (Ctrl-D or a piped file): let a running turn finish.
+	for a.gw.Busy() && ctx.Err() == nil {
+		time.Sleep(100 * time.Millisecond)
+	}
+	fmt.Println()
 	return in.Err()
 }
 

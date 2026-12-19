@@ -147,6 +147,9 @@ func (a *Agent) Turn(ctx context.Context, s *Session, user string, ev Events) (s
 			switch b.Type {
 			case "text":
 				if b.Text != "" {
+					if final.Len() > 0 {
+						final.WriteString("\n\n")
+					}
 					final.WriteString(b.Text)
 					if ev.Text != nil {
 						ev.Text(b.Text)

@@ -100,6 +100,18 @@ func (g *Gateway) Handle(ctx context.Context, id, text string, send Send) {
 	}()
 }
 
+// Busy reports whether any chat has a turn running.
+func (g *Gateway) Busy() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, c := range g.sessions {
+		if c.busy {
+			return true
+		}
+	}
+	return false
+}
+
 func (g *Gateway) turn(ctx context.Context, c *chat, text string) {
 	ev := agent.Events{
 		ToolCall: func(name, summary string) {},
