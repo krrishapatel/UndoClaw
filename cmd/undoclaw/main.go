@@ -28,6 +28,7 @@ import (
 	"github.com/krrishapatel/UndoClaw/internal/imessage"
 	"github.com/krrishapatel/UndoClaw/internal/journal"
 	"github.com/krrishapatel/UndoClaw/internal/policy"
+	"github.com/krrishapatel/UndoClaw/internal/schedule"
 	signalapp "github.com/krrishapatel/UndoClaw/internal/signal"
 	"github.com/krrishapatel/UndoClaw/internal/slack"
 	"github.com/krrishapatel/UndoClaw/internal/snapshot"
@@ -197,8 +198,26 @@ func serve(a *app) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	handle := func(ctx context.Context, chat, text string, send func(string)) { a.gw.Handle(ctx, chat, text, send) }
+	if len(cfg.Schedule) > 0 {
+		if err := schedule.Validate(cfg.Schedule); err != nil {
+			return err
+		}
+		running := map[string]bool{}
+		for _, n := range set.Names() {
+			running[n] = true
+		}
+		for _, t := range cfg.Schedule {
+			if p, _, _ := strings.Cut(t.To, ":"); !running[p] {
+				return fmt.Errorf("schedule: %s sends to %s, but that chat app is not set up", t.Name, t.To)
+			}
+		}
+		r := &schedule.Runner{Tasks: cfg.Schedule, Handle: handle, Send: set.Send}
+		go r.Run(ctx)
+		fmt.Printf("%d scheduled task(s).\n", len(cfg.Schedule))
+	}
 	fmt.Printf("UndoClaw is listening on %s. Ctrl-C to stop.\n", strings.Join(set.Names(), ", "))
-	err = set.Run(ctx, func(ctx context.Context, chat, text string, send func(string)) { a.gw.Handle(ctx, chat, text, send) })
+	err = set.Run(ctx, handle)
 	if ctx.Err() != nil {
 		return nil
 	}
