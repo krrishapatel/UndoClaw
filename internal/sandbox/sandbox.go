@@ -29,7 +29,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/krrishapatel/ClawBack/internal/policy"
+	"github.com/krrishapatel/UndoClaw/internal/policy"
 )
 
 // Request is one command to run.
@@ -132,7 +132,7 @@ func Run(ctx context.Context, p policy.Policy, req Request) (Result, error) {
 			return Result{}, err
 		}
 	}
-	tmp, err := os.MkdirTemp("", "clawback-sh-")
+	tmp, err := os.MkdirTemp("", "undoclaw-sh-")
 	if err != nil {
 		return Result{}, err
 	}

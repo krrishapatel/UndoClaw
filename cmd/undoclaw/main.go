@@ -1,0 +1,154 @@
+// Command undoclaw is a personal assistant you text, where every action is
+// limited to what it was allowed to touch and can be undone.
+//
+//	undoclaw init            create ~/.undoclaw with default settings
+//	undoclaw chat            talk to it in this terminal
+//	undoclaw history [n]     list recent changes
+//	undoclaw undo [n]        undo the last n changes
+package main
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/krrishapatel/UndoClaw/internal/agent"
+	"github.com/krrishapatel/UndoClaw/internal/gateway"
+	"github.com/krrishapatel/UndoClaw/internal/journal"
+	"github.com/krrishapatel/UndoClaw/internal/policy"
+	"github.com/krrishapatel/UndoClaw/internal/snapshot"
+	"github.com/krrishapatel/UndoClaw/internal/tools"
+	"github.com/krrishapatel/UndoClaw/internal/workspace"
+)
+
+const usage = `usage:
+  undoclaw init            create ~/.undoclaw with default settings
+  undoclaw chat            talk to the assistant in this terminal
+  undoclaw history [n]     list recent changes
+  undoclaw undo [n]        undo the last n changes (default 1)
+
+Set UNDOCLAW_HOME to use a workspace other than ~/.undoclaw.`
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprintln(os.Stderr, usage)
+		os.Exit(2)
+	}
+	if err := run(os.Args[1], os.Args[2:]); err != nil {
+		fmt.Fprintln(os.Stderr, "undoclaw:", err)
+		os.Exit(1)
+	}
+}
+
+func run(cmd string, args []string) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	dir := os.Getenv("UNDOCLAW_HOME")
+	if dir == "" {
+		dir = filepath.Join(home, ".undoclaw")
+	}
+	switch cmd {
+	case "init":
+		w, err := workspace.Init(dir, home)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Workspace ready at %s\nEdit %s to choose what the assistant may touch.\n", w.Dir, w.Policy())
+		return nil
+	case "history", "undo":
+		app, err := load(dir, home, false)
+		if err != nil {
+			return err
+		}
+		line := cmd
+		if len(args) > 0 {
+			if _, err := strconv.Atoi(args[0]); err != nil {
+				return fmt.Errorf("%s takes a number", cmd)
+			}
+			line += " " + args[0]
+		}
+		done := make(chan struct{})
+		app.gw.Handle(context.Background(), "cli", line, func(s string) { fmt.Println(s); close(done) })
+		<-done
+		return nil
+	case "chat":
+		app, err := load(dir, home, true)
+		if err != nil {
+			return err
+		}
+		return chat(app)
+	}
+	fmt.Fprintln(os.Stderr, usage)
+	os.Exit(2)
+	return nil
+}
+
+type app struct {
+	ws workspace.Workspace
+	gw *gateway.Gateway
+}
+
+// load opens the workspace and wires the pieces together. The model is only
+// built when needed, so undo and history work with no network or API key.
+func load(dir, home string, needModel bool) (*app, error) {
+	if _, err := os.Stat(dir); err != nil {
+		return nil, fmt.Errorf("no workspace at %s; run undoclaw init first", dir)
+	}
+	w := workspace.Workspace{Dir: dir}
+	pol, err := policy.Load(w.Policy())
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := w.LoadConfig()
+	if err != nil {
+		return nil, err
+	}
+	j, err := journal.Open(w.Journal())
+	if err != nil {
+		return nil, err
+	}
+	store := snapshot.Store{Dir: w.Snapshots()}
+	env := &tools.Env{Policy: pol, Workspace: dir, Home: home, Now: time.Now}
+	x := tools.NewExecutor(env, j, store, nil, tools.All()...)
+	x.Session = time.Now().Format("20060102-150405")
+	var model agent.Model
+	if needModel {
+		if model, err = newModel(cfg); err != nil {
+			return nil, err
+		}
+	}
+	a := &agent.Agent{
+		Model:  model,
+		Exec:   x,
+		System: func() string { return w.SystemPrompt(pol, time.Now()) },
+	}
+	return &app{ws: w, gw: gateway.New(a, j, store)}, nil
+}
+
+// chat is the terminal channel: read a line, hand it to the gateway, print
+// what comes back.
+func chat(a *app) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	send := func(s string) { fmt.Printf("\n%s\n> ", s) }
+	fmt.Println("UndoClaw. Type /help for commands, Ctrl-D to quit.")
+	fmt.Print("> ")
+	in := bufio.NewScanner(os.Stdin)
+	for in.Scan() {
+		line := strings.TrimSpace(in.Text())
+		if line == "" {
+			fmt.Print("> ")
+			continue
+		}
+		a.gw.Handle(ctx, "cli", line, send)
+	}
+	return in.Err()
+}

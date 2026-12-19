@@ -15,7 +15,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/krrishapatel/ClawBack/internal/tools"
+	"github.com/krrishapatel/UndoClaw/internal/tools"
 )
 
 // Block is one piece of a message.

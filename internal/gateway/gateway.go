@@ -17,11 +17,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/krrishapatel/ClawBack/internal/agent"
-	"github.com/krrishapatel/ClawBack/internal/journal"
-	"github.com/krrishapatel/ClawBack/internal/snapshot"
-	"github.com/krrishapatel/ClawBack/internal/tools"
-	"github.com/krrishapatel/ClawBack/internal/undo"
+	"github.com/krrishapatel/UndoClaw/internal/agent"
+	"github.com/krrishapatel/UndoClaw/internal/journal"
+	"github.com/krrishapatel/UndoClaw/internal/snapshot"
+	"github.com/krrishapatel/UndoClaw/internal/tools"
+	"github.com/krrishapatel/UndoClaw/internal/undo"
 )
 
 // Send delivers a message to one chat.

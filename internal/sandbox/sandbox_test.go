@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/krrishapatel/ClawBack/internal/policy"
+	"github.com/krrishapatel/UndoClaw/internal/policy"
 )
 
 // setup makes a fake home folder:

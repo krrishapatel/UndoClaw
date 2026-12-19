@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/krrishapatel/ClawBack/internal/journal"
-	"github.com/krrishapatel/ClawBack/internal/policy"
-	"github.com/krrishapatel/ClawBack/internal/snapshot"
-	"github.com/krrishapatel/ClawBack/internal/undo"
+	"github.com/krrishapatel/UndoClaw/internal/journal"
+	"github.com/krrishapatel/UndoClaw/internal/policy"
+	"github.com/krrishapatel/UndoClaw/internal/snapshot"
+	"github.com/krrishapatel/UndoClaw/internal/undo"
 )
 
 type fixture struct {
@@ -31,8 +31,8 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	home := t.TempDir()
-	ws := filepath.Join(home, ".clawback")
-	for _, d := range []string{"docs", "notes", ".ssh", ".clawback"} {
+	ws := filepath.Join(home, ".undoclaw")
+	for _, d := range []string{"docs", "notes", ".ssh", ".undoclaw"} {
 		os.MkdirAll(filepath.Join(home, d), 0o755)
 	}
 	os.WriteFile(filepath.Join(home, "docs/plan.txt"), []byte("the plan"), 0o644)

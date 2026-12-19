@@ -1,6 +1,6 @@
 # Design
 
-clawback is a personal AI assistant you message from Telegram or a terminal, which then does things on your Mac: reads and edits files, runs commands, fetches web pages. It follows the shape of OpenClaw (a long-running gateway, chat channels, an agent loop, a workspace of plain markdown files, skills). The difference is what happens around every action.
+undoclaw is a personal AI assistant you message from Telegram or a terminal, which then does things on your Mac: reads and edits files, runs commands, fetches web pages. It follows the shape of OpenClaw (a long-running gateway, chat channels, an agent loop, a workspace of plain markdown files, skills). The difference is what happens around every action.
 
 ## The problem
 
@@ -45,14 +45,14 @@ policy check  ->  taint check  ->  snapshot  ->  sandboxed run  ->  journal entr
 | tools | `internal/tools` | read, write, delete, move, list, shell, fetch, memory |
 | agent | `internal/agent` | the loop: model, tool calls, results, taint tracking |
 | channels | `internal/channel` | terminal and Telegram |
-| workspace | `internal/workspace` | `~/.clawback`: AGENTS.md, SOUL.md, USER.md, memory, skills |
+| workspace | `internal/workspace` | `~/.undoclaw`: AGENTS.md, SOUL.md, USER.md, memory, skills |
 
 ## Workspace layout
 
 Like OpenClaw, the assistant's identity and memory are plain files you can read and edit.
 
 ```
-~/.clawback/
+~/.undoclaw/
   policy.json        what the assistant may touch
   AGENTS.md          operating instructions
   SOUL.md            personality and tone

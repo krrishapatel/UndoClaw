@@ -20,9 +20,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/krrishapatel/ClawBack/internal/journal"
-	"github.com/krrishapatel/ClawBack/internal/policy"
-	"github.com/krrishapatel/ClawBack/internal/snapshot"
+	"github.com/krrishapatel/UndoClaw/internal/journal"
+	"github.com/krrishapatel/UndoClaw/internal/policy"
+	"github.com/krrishapatel/UndoClaw/internal/snapshot"
 )
 
 // Output is what a tool returns to the model.
@@ -59,7 +59,7 @@ type Tool interface {
 // Env is what tools can see.
 type Env struct {
 	Policy    policy.Policy
-	Workspace string // ~/.clawback; files inside it are trusted
+	Workspace string // ~/.undoclaw; files inside it are trusted
 	Home      string
 	Now       func() time.Time
 }
@@ -104,7 +104,7 @@ func (x *Executor) Names() []string {
 // Call runs one tool call. tainted says whether the conversation has
 // already seen untrusted text. Errors that the model should see (bad input,
 // policy denial, the user saying no) come back as an Output with IsError;
-// only failures of clawback itself come back as error.
+// only failures of undoclaw itself come back as error.
 func (x *Executor) Call(ctx context.Context, name string, input json.RawMessage, tainted bool) (Output, error) {
 	t, ok := x.Tools[name]
 	if !ok {

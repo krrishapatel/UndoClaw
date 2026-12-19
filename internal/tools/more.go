@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/krrishapatel/ClawBack/internal/policy"
-	"github.com/krrishapatel/ClawBack/internal/sandbox"
+	"github.com/krrishapatel/UndoClaw/internal/policy"
+	"github.com/krrishapatel/UndoClaw/internal/sandbox"
 )
 
 // RunShell runs a command in the macOS sandbox.
@@ -113,7 +113,7 @@ func (f FetchURL) Plan(env *Env, input json.RawMessage) (*Call, error) {
 		if err != nil {
 			return Output{}, err
 		}
-		req.Header.Set("User-Agent", "clawback/0.1")
+		req.Header.Set("User-Agent", "undoclaw/0.1")
 		resp, err := c.Do(req)
 		if err != nil {
 			if policy.IsDenied(err) {
@@ -140,7 +140,7 @@ type Remember struct{}
 
 func (Remember) Name() string { return "remember" }
 func (Remember) Description() string {
-	return "Save a short note to long-term memory (today's file in ~/.clawback/memory). Use for facts about the user or decisions worth keeping."
+	return "Save a short note to long-term memory (today's file in ~/.undoclaw/memory). Use for facts about the user or decisions worth keeping."
 }
 func (Remember) Schema() map[string]any {
 	return schema(map[string]any{"note": str("what to remember, one or two sentences")})

@@ -1,4 +1,4 @@
-// Package workspace manages ~/.clawback: the assistant's settings, identity
+// Package workspace manages ~/.undoclaw: the assistant's settings, identity
 // and memory, kept as plain files you can read and edit. The layout follows
 // OpenClaw's (AGENTS.md, SOUL.md, USER.md, daily memory files, skills), plus
 // policy.json and the journal.
@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/krrishapatel/ClawBack/internal/policy"
+	"github.com/krrishapatel/UndoClaw/internal/policy"
 )
 
 // Workspace is the folder and the things loaded from it.
@@ -159,7 +159,7 @@ func (w Workspace) ListSkills() []Skill {
 // possible.
 func (w Workspace) SystemPrompt(p policy.Policy, now time.Time) string {
 	var b strings.Builder
-	b.WriteString("You are ClawBack, a personal assistant running on the user's Mac. You talk to the user through a chat app.\n\n")
+	b.WriteString("You are UndoClaw, a personal assistant running on the user's Mac. You talk to the user through a chat app.\n\n")
 	for _, name := range []string{"AGENTS.md", "SOUL.md", "USER.md"} {
 		if body, err := os.ReadFile(filepath.Join(w.Dir, name)); err == nil {
 			fmt.Fprintf(&b, "<file name=%q>\n%s\n</file>\n\n", name, strings.TrimSpace(string(body)))

@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/krrishapatel/ClawBack/internal/agent"
-	"github.com/krrishapatel/ClawBack/internal/journal"
-	"github.com/krrishapatel/ClawBack/internal/policy"
-	"github.com/krrishapatel/ClawBack/internal/snapshot"
-	"github.com/krrishapatel/ClawBack/internal/tools"
+	"github.com/krrishapatel/UndoClaw/internal/agent"
+	"github.com/krrishapatel/UndoClaw/internal/journal"
+	"github.com/krrishapatel/UndoClaw/internal/policy"
+	"github.com/krrishapatel/UndoClaw/internal/snapshot"
+	"github.com/krrishapatel/UndoClaw/internal/tools"
 )
 
 // script is a fake model that plays back fixed responses, one per call,
@@ -57,7 +57,7 @@ type harness struct {
 func newHarness(t *testing.T, steps ...agent.Response) *harness {
 	t.Helper()
 	home := t.TempDir()
-	ws := filepath.Join(home, ".clawback")
+	ws := filepath.Join(home, ".undoclaw")
 	for _, d := range []string{"docs", "notes", ws} {
 		os.MkdirAll(filepath.Join(home, d), 0o755)
 	}
