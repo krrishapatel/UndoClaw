@@ -3,7 +3,7 @@
 //
 //	undoclaw init            create ~/.undoclaw with default settings
 //	undoclaw chat            talk to it in this terminal
-//	undoclaw serve           answer messages on Telegram
+//	undoclaw serve           answer messages on the chat apps that are set up
 //	undoclaw history [n]     list recent changes
 //	undoclaw undo [n]        undo the last n changes
 package main
@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"github.com/krrishapatel/UndoClaw/internal/agent"
+	"github.com/krrishapatel/UndoClaw/internal/channel"
+	"github.com/krrishapatel/UndoClaw/internal/imessage"
 	"github.com/krrishapatel/UndoClaw/internal/cost"
 	"github.com/krrishapatel/UndoClaw/internal/gateway"
 	"github.com/krrishapatel/UndoClaw/internal/journal"
@@ -34,7 +36,7 @@ import (
 const usage = `usage:
   undoclaw init            create ~/.undoclaw with default settings
   undoclaw chat            talk to the assistant in this terminal
-  undoclaw serve           answer messages on Telegram (needs TELEGRAM_BOT_TOKEN)
+  undoclaw serve           answer messages on every chat app that is set up
   undoclaw history [n]     list recent changes
   undoclaw undo [n]        undo the last n changes (default 1)
   undoclaw cost            what the assistant has cost so far
@@ -172,31 +174,57 @@ func chat(a *app) error {
 	return in.Err()
 }
 
-// serve runs the Telegram channel. The token comes from the environment so
-// it never sits in a file the assistant can read.
+// serve runs every chat app that is set up. Tokens come from the
+// environment so they never sit in a file the assistant can read.
 func serve(a *app) error {
-	token := os.Getenv("TELEGRAM_BOT_TOKEN")
-	if token == "" {
-		return fmt.Errorf("set TELEGRAM_BOT_TOKEN (create a bot with @BotFather in Telegram)")
-	}
 	cfg, err := a.ws.LoadConfig()
 	if err != nil {
 		return err
 	}
-	if len(cfg.TelegramAllowedUsers) == 0 {
-		return fmt.Errorf("add your Telegram user id to telegram_allowed_users in %s (message @userinfobot to find it)", a.ws.Config())
+	chans, notes := channels(cfg)
+	for _, n := range notes {
+		fmt.Println(n)
 	}
-	allowed := map[int64]bool{}
-	for _, id := range cfg.TelegramAllowedUsers {
-		allowed[id] = true
+	if len(chans) == 0 {
+		return fmt.Errorf("no chat app is set up; see the Setup section of the README (config file: %s)", a.ws.Config())
+	}
+	set, err := channel.NewSet(chans...)
+	if err != nil {
+		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	fmt.Printf("UndoClaw is listening on Telegram for %d allowed user(s). Ctrl-C to stop.\n", len(allowed))
-	bot := &telegram.Bot{Token: token, Allowed: allowed}
-	err = bot.Run(ctx, func(ctx context.Context, chat, text string, send func(string)) { a.gw.Handle(ctx, chat, text, send) })
+	fmt.Printf("UndoClaw is listening on %s. Ctrl-C to stop.\n", strings.Join(set.Names(), ", "))
+	err = set.Run(ctx, func(ctx context.Context, chat, text string, send func(string)) { a.gw.Handle(ctx, chat, text, send) })
 	if ctx.Err() != nil {
 		return nil
 	}
 	return err
+}
+
+// channels builds each chat app whose allow list and token are set, and
+// explains what is missing for the ones half set up.
+func channels(cfg workspace.Config) ([]channel.Channel, []string) {
+	var out []channel.Channel
+	var notes []string
+	need := func(app, env string) (string, bool) {
+		v := os.Getenv(env)
+		if v == "" {
+			notes = append(notes, fmt.Sprintf("%s: allow list is set but %s is not; skipping", app, env))
+		}
+		return v, v != ""
+	}
+	if len(cfg.TelegramAllowedUsers) > 0 {
+		if tok, ok := need("Telegram", "TELEGRAM_BOT_TOKEN"); ok {
+			allowed := map[int64]bool{}
+			for _, id := range cfg.TelegramAllowedUsers {
+				allowed[id] = true
+			}
+			out = append(out, &telegram.Bot{Token: tok, Allowed: allowed})
+		}
+	}
+	if len(cfg.IMessageAllowed) > 0 {
+		out = append(out, &imessage.Channel{Allowed: cfg.IMessageAllowed})
+	}
+	return out, notes
 }

@@ -34,13 +34,42 @@ func (w Workspace) Skills() string    { return filepath.Join(w.Dir, "skills") }
 func (w Workspace) Files() string     { return filepath.Join(w.Dir, "files") }
 func (w Workspace) Usage() string     { return filepath.Join(w.Dir, "usage.jsonl") }
 
-// Config holds settings that are not about permissions.
+// Config holds settings that are not about permissions. Every chat app is
+// off until its allow list has someone on it: a bot token alone must never
+// let a stranger run commands on this machine. Tokens come from environment
+// variables, so they never sit in a file the assistant can read.
 type Config struct {
 	Model string `json:"model"`
-	// TelegramAllowedUsers lists the Telegram user ids allowed to talk to
-	// the bot. Anyone else is ignored: a bot token alone must not let a
-	// stranger run commands on this machine.
-	TelegramAllowedUsers []int64 `json:"telegram_allowed_users"`
+
+	TelegramAllowedUsers []int64  `json:"telegram_allowed_users,omitempty"` // Telegram user ids
+	IMessageAllowed      []string `json:"imessage_allowed,omitempty"`       // phone numbers and Apple IDs
+	DiscordAllowedUsers  []string `json:"discord_allowed_users,omitempty"`  // Discord user ids
+	SlackAllowedUsers    []string `json:"slack_allowed_users,omitempty"`    // Slack member ids
+	SignalAccount        string   `json:"signal_account,omitempty"`         // the bot's own Signal number
+	SignalAllowed        []string `json:"signal_allowed,omitempty"`         // numbers allowed to talk to it
+
+	Schedule   []Task               `json:"schedule,omitempty"`
+	MCPServers map[string]MCPServer `json:"mcp_servers,omitempty"`
+}
+
+// Task is a prompt run on a timer, with the answer sent to a chat.
+type Task struct {
+	Name   string `json:"name"`
+	At     string `json:"at,omitempty"`    // "08:00": every day at that local time
+	Every  string `json:"every,omitempty"` // "30m", "2h": on an interval
+	Prompt string `json:"prompt"`
+	To     string `json:"to"` // chat id, e.g. "imsg:+15551234567" or "tg:12345"
+}
+
+// MCPServer is a tool server started as a child process, such as one for
+// email or calendar.
+type MCPServer struct {
+	Command string            `json:"command"`
+	Args    []string          `json:"args,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+	// ReadOnly lists tools that only read. Anything else from this server
+	// is treated as an action that cannot be undone and always asks first.
+	ReadOnly []string `json:"read_only,omitempty"`
 }
 
 const defaultAgents = `# How to work

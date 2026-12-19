@@ -16,12 +16,11 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
-	"unicode/utf8"
-)
 
-// Handler gets each allowed message. Replies go through send.
-type Handler func(ctx context.Context, chatID, text string, send func(string))
+	"github.com/krrishapatel/UndoClaw/internal/channel"
+)
 
 // Bot polls Telegram and hands messages to a Handler.
 type Bot struct {
@@ -46,16 +45,8 @@ type update struct {
 }
 
 // Run polls until ctx ends.
-func (b *Bot) Run(ctx context.Context, h Handler) error {
-	if b.API == "" {
-		b.API = "https://api.telegram.org"
-	}
-	if b.Client == nil {
-		b.Client = &http.Client{Timeout: 60 * time.Second}
-	}
-	if b.Log == nil {
-		b.Log = log.Default()
-	}
+func (b *Bot) Run(ctx context.Context, h channel.Handler) error {
+	b.defaults()
 	var offset int64
 	for ctx.Err() == nil {
 		var ups []update
@@ -87,9 +78,35 @@ func (b *Bot) Run(ctx context.Context, h Handler) error {
 	return ctx.Err()
 }
 
+// Prefix is "tg".
+func (b *Bot) Prefix() string { return "tg" }
+
+// Send delivers a message to a chat id like "tg:12345".
+func (b *Bot) Send(ctx context.Context, chatID, text string) error {
+	b.defaults()
+	id, err := strconv.ParseInt(strings.TrimPrefix(chatID, "tg:"), 10, 64)
+	if err != nil {
+		return fmt.Errorf("bad telegram chat id %q", chatID)
+	}
+	b.send(ctx, id, text)
+	return nil
+}
+
+func (b *Bot) defaults() {
+	if b.API == "" {
+		b.API = "https://api.telegram.org"
+	}
+	if b.Client == nil {
+		b.Client = &http.Client{Timeout: 60 * time.Second}
+	}
+	if b.Log == nil {
+		b.Log = log.Default()
+	}
+}
+
 // send posts a reply, split into Telegram's 4096-character limit.
 func (b *Bot) send(ctx context.Context, chat int64, text string) {
-	for _, part := range split(text, 4000) {
+	for _, part := range channel.Split(text, 4000) {
 		if err := b.call(ctx, "sendMessage", map[string]any{"chat_id": chat, "text": part}, nil); err != nil {
 			b.Log.Printf("telegram: send failed: %v", err)
 			return
@@ -126,23 +143,4 @@ func (b *Bot) call(ctx context.Context, method string, args, result any) error {
 		return json.Unmarshal(env.Result, result)
 	}
 	return nil
-}
-
-func split(s string, n int) []string {
-	var out []string
-	for len(s) > n {
-		cut := n
-		for cut > 0 && !utf8.RuneStart(s[cut]) {
-			cut--
-		}
-		if i := bytes.LastIndexByte([]byte(s[:cut]), '\n'); i > n/2 {
-			cut = i + 1
-		}
-		out = append(out, s[:cut])
-		s = s[cut:]
-	}
-	if s != "" {
-		out = append(out, s)
-	}
-	return out
 }

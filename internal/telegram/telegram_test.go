@@ -64,16 +64,3 @@ func TestOnlyAllowedUsersReachTheHandler(t *testing.T) {
 		t.Fatalf("sent %v", sent)
 	}
 }
-
-func TestSplitKeepsLongRepliesUnderTheLimit(t *testing.T) {
-	s := strings.Repeat("line of text é\n", 1000)
-	parts := split(s, 4000)
-	if strings.Join(parts, "") != s {
-		t.Fatal("split lost text")
-	}
-	for _, p := range parts {
-		if len(p) > 4000 {
-			t.Fatalf("part too long: %d", len(p))
-		}
-	}
-}
