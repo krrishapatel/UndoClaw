@@ -32,6 +32,7 @@ func (w Workspace) Snapshots() string { return filepath.Join(w.Dir, "snapshots")
 func (w Workspace) Memory() string    { return filepath.Join(w.Dir, "memory") }
 func (w Workspace) Skills() string    { return filepath.Join(w.Dir, "skills") }
 func (w Workspace) Files() string     { return filepath.Join(w.Dir, "files") }
+func (w Workspace) Usage() string     { return filepath.Join(w.Dir, "usage.jsonl") }
 
 // Config holds settings that are not about permissions.
 type Config struct {

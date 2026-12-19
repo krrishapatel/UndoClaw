@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/krrishapatel/UndoClaw/internal/agent"
+	"github.com/krrishapatel/UndoClaw/internal/cost"
 	"github.com/krrishapatel/UndoClaw/internal/journal"
 	"github.com/krrishapatel/UndoClaw/internal/snapshot"
 	"github.com/krrishapatel/UndoClaw/internal/tools"
@@ -32,6 +33,9 @@ type Gateway struct {
 	Agent   *agent.Agent
 	Journal *journal.Journal
 	Store   snapshot.Store
+	// Ledger, if set, records each turn's token use, and the cost note is
+	// added to every reply.
+	Ledger *cost.Ledger
 
 	mu       sync.Mutex
 	sessions map[string]*chat
@@ -113,13 +117,21 @@ func (g *Gateway) Busy() bool {
 }
 
 func (g *Gateway) turn(ctx context.Context, c *chat, text string) {
+	var used agent.Usage
 	ev := agent.Events{
+		Usage:    func(u agent.Usage) { used = used.Add(u) },
 		ToolCall: func(name, summary string) {},
 		Tainted: func(source string) {
 			c.send(fmt.Sprintf("(Read text from outside your workspace: %s. Changes now need your yes until you send /new.)", source))
 		},
 	}
 	answer, err := g.Agent.Turn(ctx, c.session, text, ev)
+	if g.Ledger != nil && used.Model != "" {
+		g.Ledger.Add(c.session.ID, used)
+		if strings.TrimSpace(answer) != "" {
+			answer += "\n\n" + cost.Line(used)
+		}
+	}
 	if strings.TrimSpace(answer) != "" {
 		c.send(answer)
 	}
@@ -161,6 +173,7 @@ undo          undo the last change
 undo 3        undo the last 3 changes
 undo! 3       undo even if a file changed since (overwrites that change)
 history       list recent changes
+/cost         what the assistant has cost today and this month
 /new          start a fresh conversation (also clears the untrusted-text flag)
 /help         this list
 Anything else goes to the assistant.`
@@ -174,6 +187,15 @@ func (g *Gateway) command(id string, c *chat, text string) (string, bool) {
 	switch fields[0] {
 	case "/help", "help":
 		return help, true
+	case "/cost", "cost":
+		if g.Ledger == nil {
+			return "Cost tracking is off.", true
+		}
+		s, err := g.Ledger.Summary(time.Now())
+		if err != nil {
+			return "Could not read usage: " + err.Error(), true
+		}
+		return s, true
 	case "/new":
 		c.session.Reset()
 		return "Started a new conversation.", true

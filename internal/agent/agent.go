@@ -64,9 +64,31 @@ const (
 )
 
 // Response is the model's next message.
+// Usage is what one model call consumed, in tokens.
+type Usage struct {
+	Model      string
+	Input      int64 // input tokens billed at the full rate
+	Output     int64 // output tokens, thinking included
+	CacheRead  int64 // input tokens read from the prompt cache
+	CacheWrite int64 // input tokens written to the prompt cache
+}
+
+// Add sums two usages.
+func (u Usage) Add(v Usage) Usage {
+	if u.Model == "" {
+		u.Model = v.Model
+	}
+	u.Input += v.Input
+	u.Output += v.Output
+	u.CacheRead += v.CacheRead
+	u.CacheWrite += v.CacheWrite
+	return u
+}
+
 type Response struct {
 	Message Message
 	Stop    string
+	Usage   Usage
 }
 
 // Model is a backend that produces the next assistant message.
@@ -109,6 +131,7 @@ type Events struct {
 	Text     func(string)               // text the model wrote
 	ToolCall func(name, summary string) // a tool is about to run
 	Tainted  func(source string)        // the conversation just became tainted
+	Usage    func(Usage)                // tokens used by one model call
 }
 
 // Turn sends one user message and runs until the model answers. It returns
@@ -141,6 +164,9 @@ func (a *Agent) Turn(ctx context.Context, s *Session, user string, ev Events) (s
 			return final.String(), err
 		}
 		s.History = append(s.History, resp.Message)
+		if ev.Usage != nil {
+			ev.Usage(resp.Usage)
+		}
 
 		var calls []Block
 		for _, b := range resp.Message.Blocks {

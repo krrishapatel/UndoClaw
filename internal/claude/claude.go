@@ -21,8 +21,6 @@ type Model struct {
 	Name      string // e.g. claude-opus-5-5
 	MaxTokens int64
 	Effort    anthropic.BetaOutputConfigEffort
-	// Usage, if set, gets each response's token counts.
-	Usage func(anthropic.BetaUsage)
 }
 
 // New builds a backend. Credentials come from the usual places: the
@@ -64,10 +62,15 @@ func (m *Model) Next(ctx context.Context, req agent.Request) (agent.Response, er
 	if err != nil {
 		return agent.Response{}, err
 	}
-	if m.Usage != nil {
-		m.Usage(resp.Usage)
+	r := fromMessage(resp)
+	r.Usage = agent.Usage{
+		Model:      string(resp.Model),
+		Input:      resp.Usage.InputTokens,
+		Output:     resp.Usage.OutputTokens,
+		CacheRead:  resp.Usage.CacheReadInputTokens,
+		CacheWrite: resp.Usage.CacheCreationInputTokens,
 	}
-	return fromMessage(resp), nil
+	return r, nil
 }
 
 func fromMessage(resp *anthropic.BetaMessage) agent.Response {

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/krrishapatel/UndoClaw/internal/agent"
+	"github.com/krrishapatel/UndoClaw/internal/cost"
 	"github.com/krrishapatel/UndoClaw/internal/gateway"
 	"github.com/krrishapatel/UndoClaw/internal/journal"
 	"github.com/krrishapatel/UndoClaw/internal/policy"
@@ -36,6 +37,7 @@ const usage = `usage:
   undoclaw serve           answer messages on Telegram (needs TELEGRAM_BOT_TOKEN)
   undoclaw history [n]     list recent changes
   undoclaw undo [n]        undo the last n changes (default 1)
+  undoclaw cost            what the assistant has cost so far
 
 Set UNDOCLAW_HOME to use a workspace other than ~/.undoclaw.`
 
@@ -67,7 +69,7 @@ func run(cmd string, args []string) error {
 		}
 		fmt.Printf("Workspace ready at %s\nEdit %s to choose what the assistant may touch.\n", w.Dir, w.Policy())
 		return nil
-	case "history", "undo":
+	case "history", "undo", "cost":
 		app, err := load(dir, home, false)
 		if err != nil {
 			return err
@@ -140,7 +142,9 @@ func load(dir, home string, needModel bool) (*app, error) {
 		Exec:   x,
 		System: func() string { return w.SystemPrompt(pol, time.Now()) },
 	}
-	return &app{ws: w, gw: gateway.New(a, j, store)}, nil
+	gw := gateway.New(a, j, store)
+	gw.Ledger = &cost.Ledger{Path: w.Usage()}
+	return &app{ws: w, gw: gw}, nil
 }
 
 // chat is the terminal channel: read a line, hand it to the gateway, print

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/krrishapatel/UndoClaw/internal/agent"
+	"github.com/krrishapatel/UndoClaw/internal/cost"
 	"github.com/krrishapatel/UndoClaw/internal/journal"
 	"github.com/krrishapatel/UndoClaw/internal/policy"
 	"github.com/krrishapatel/UndoClaw/internal/snapshot"
@@ -76,7 +77,9 @@ func newHarness(t *testing.T, steps ...agent.Response) *harness {
 	}
 	model := &script{steps: steps}
 	a := &agent.Agent{Model: model, Exec: tools.NewExecutor(env, j, store, nil, tools.All()...)}
-	return &harness{g: New(a, j, store), model: model, home: home, out: make(chan string, 100)}
+	g := New(a, j, store)
+	g.Ledger = &cost.Ledger{Path: filepath.Join(ws, "usage.jsonl")}
+	return &harness{g: g, model: model, home: home, out: make(chan string, 100)}
 }
 
 func (h *harness) send(text string) {
@@ -166,4 +169,14 @@ func TestUndoWithSentenceGoesToTheModel(t *testing.T) {
 	h := newHarness(t, say("Which change?"))
 	h.send("undo the change to my notes")
 	h.expect(t, "Which change?")
+}
+
+func TestCostIsShownAndTotalled(t *testing.T) {
+	r := say("Hello.")
+	r.Usage = agent.Usage{Model: "claude-opus-5-5", Input: 2000, Output: 300}
+	h := newHarness(t, r)
+	h.send("hi")
+	h.expect(t, "Hello.\n\n(2,000 tokens in, 300 out, about 1.4¢)")
+	h.send("/cost")
+	h.expect(t, "Today: about 1.4¢")
 }
