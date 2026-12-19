@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -27,6 +28,7 @@ import (
 	"github.com/krrishapatel/UndoClaw/internal/gateway"
 	"github.com/krrishapatel/UndoClaw/internal/imessage"
 	"github.com/krrishapatel/UndoClaw/internal/journal"
+	"github.com/krrishapatel/UndoClaw/internal/mcp"
 	"github.com/krrishapatel/UndoClaw/internal/policy"
 	"github.com/krrishapatel/UndoClaw/internal/schedule"
 	signalapp "github.com/krrishapatel/UndoClaw/internal/signal"
@@ -44,6 +46,7 @@ const usage = `usage:
   undoclaw history [n]     list recent changes
   undoclaw undo [n]        undo the last n changes (default 1)
   undoclaw cost            what the assistant has cost so far
+  undoclaw mcp             list the tools each configured tool server offers
 
 Set UNDOCLAW_HOME to use a workspace other than ~/.undoclaw.`
 
@@ -96,13 +99,17 @@ func run(cmd string, args []string) error {
 		if err != nil {
 			return err
 		}
+		defer app.close()
 		return chat(app)
 	case "serve":
 		app, err := load(dir, home, true)
 		if err != nil {
 			return err
 		}
+		defer app.close()
 		return serve(app)
+	case "mcp":
+		return listServers(dir)
 	}
 	fmt.Fprintln(os.Stderr, usage)
 	os.Exit(2)
@@ -110,8 +117,15 @@ func run(cmd string, args []string) error {
 }
 
 type app struct {
-	ws workspace.Workspace
-	gw *gateway.Gateway
+	ws      workspace.Workspace
+	gw      *gateway.Gateway
+	servers []*mcp.Client
+}
+
+func (a *app) close() {
+	for _, c := range a.servers {
+		c.Close()
+	}
 }
 
 // load opens the workspace and wires the pieces together. The model is only
@@ -138,8 +152,12 @@ func load(dir, home string, needModel bool) (*app, error) {
 	x := tools.NewExecutor(env, j, store, nil, tools.All()...)
 	x.Session = time.Now().Format("20060102-150405")
 	var model agent.Model
+	var servers []*mcp.Client
 	if needModel {
 		if model, err = newModel(cfg); err != nil {
+			return nil, err
+		}
+		if servers, err = startServers(cfg, x); err != nil {
 			return nil, err
 		}
 	}
@@ -150,7 +168,7 @@ func load(dir, home string, needModel bool) (*app, error) {
 	}
 	gw := gateway.New(a, j, store)
 	gw.Ledger = &cost.Ledger{Path: w.Usage()}
-	return &app{ws: w, gw: gw}, nil
+	return &app{ws: w, gw: gw, servers: servers}, nil
 }
 
 // chat is the terminal channel: read a line, hand it to the gateway, print
@@ -262,4 +280,79 @@ func channels(cfg workspace.Config) ([]channel.Channel, []string) {
 		}
 	}
 	return out, notes
+}
+
+// startServers launches each configured tool server and adds its tools.
+func startServers(cfg workspace.Config, x *tools.Executor) ([]*mcp.Client, error) {
+	var names []string
+	for n := range cfg.MCPServers {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var started []*mcp.Client
+	fail := func(err error) ([]*mcp.Client, error) {
+		for _, c := range started {
+			c.Close()
+		}
+		return nil, err
+	}
+	for _, n := range names {
+		srv := cfg.MCPServers[n]
+		c, err := mcp.Start(context.Background(), n, srv)
+		if err != nil {
+			return fail(err)
+		}
+		started = append(started, c)
+		ts, err := mcp.Tools(context.Background(), c, srv.ReadOnly)
+		if err != nil {
+			return fail(fmt.Errorf("mcp %s: %w", n, err))
+		}
+		for _, t := range ts {
+			if _, clash := x.Tools[t.Name()]; clash {
+				return fail(fmt.Errorf("mcp %s: tool name %s is taken", n, t.Name()))
+			}
+			x.Tools[t.Name()] = t
+		}
+	}
+	return started, nil
+}
+
+// listServers prints each server's tools, and which ones the server itself
+// says only read, to help fill in read_only in config.json.
+func listServers(dir string) error {
+	w := workspace.Workspace{Dir: dir}
+	cfg, err := w.LoadConfig()
+	if err != nil {
+		return err
+	}
+	if len(cfg.MCPServers) == 0 {
+		fmt.Printf("No tool servers in %s.\n", w.Config())
+		return nil
+	}
+	for name, srv := range cfg.MCPServers {
+		c, err := mcp.Start(context.Background(), name, srv)
+		if err != nil {
+			return err
+		}
+		infos, err := c.List(context.Background())
+		c.Close()
+		if err != nil {
+			return err
+		}
+		ro := map[string]bool{}
+		for _, r := range srv.ReadOnly {
+			ro[r] = true
+		}
+		fmt.Printf("%s:\n", name)
+		for _, i := range infos {
+			mark := "asks first (cannot be undone)"
+			if ro[i.Name] {
+				mark = "read only (you listed it)"
+			} else if i.Annotations.ReadOnlyHint != nil && *i.Annotations.ReadOnlyHint {
+				mark = "asks first; the server says it only reads, add it to read_only if you agree"
+			}
+			fmt.Printf("  %-30s %s\n", i.Name, mark)
+		}
+	}
+	return nil
 }

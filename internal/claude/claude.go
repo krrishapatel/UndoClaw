@@ -129,8 +129,15 @@ func toTools(specs []agent.ToolSpec) []anthropic.BetaToolUnionParam {
 	out := make([]anthropic.BetaToolUnionParam, 0, len(specs))
 	for _, s := range specs {
 		schema := anthropic.BetaToolInputSchemaParam{Properties: s.Schema["properties"]}
-		if req, ok := s.Schema["required"].([]string); ok {
+		switch req := s.Schema["required"].(type) {
+		case []string:
 			schema.Required = req
+		case []any: // schemas decoded from JSON, such as a tool server's
+			for _, r := range req {
+				if name, ok := r.(string); ok {
+					schema.Required = append(schema.Required, name)
+				}
+			}
 		}
 		if ap, ok := s.Schema["additionalProperties"]; ok {
 			schema.ExtraFields = map[string]any{"additionalProperties": ap}
