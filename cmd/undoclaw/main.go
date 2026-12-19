@@ -3,6 +3,7 @@
 //
 //	undoclaw init            create ~/.undoclaw with default settings
 //	undoclaw chat            talk to it in this terminal
+//	undoclaw serve           answer messages on Telegram
 //	undoclaw history [n]     list recent changes
 //	undoclaw undo [n]        undo the last n changes
 package main
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/krrishapatel/UndoClaw/internal/agent"
@@ -23,6 +25,7 @@ import (
 	"github.com/krrishapatel/UndoClaw/internal/journal"
 	"github.com/krrishapatel/UndoClaw/internal/policy"
 	"github.com/krrishapatel/UndoClaw/internal/snapshot"
+	"github.com/krrishapatel/UndoClaw/internal/telegram"
 	"github.com/krrishapatel/UndoClaw/internal/tools"
 	"github.com/krrishapatel/UndoClaw/internal/workspace"
 )
@@ -30,6 +33,7 @@ import (
 const usage = `usage:
   undoclaw init            create ~/.undoclaw with default settings
   undoclaw chat            talk to the assistant in this terminal
+  undoclaw serve           answer messages on Telegram (needs TELEGRAM_BOT_TOKEN)
   undoclaw history [n]     list recent changes
   undoclaw undo [n]        undo the last n changes (default 1)
 
@@ -85,6 +89,12 @@ func run(cmd string, args []string) error {
 			return err
 		}
 		return chat(app)
+	case "serve":
+		app, err := load(dir, home, true)
+		if err != nil {
+			return err
+		}
+		return serve(app)
 	}
 	fmt.Fprintln(os.Stderr, usage)
 	os.Exit(2)
@@ -151,4 +161,33 @@ func chat(a *app) error {
 		a.gw.Handle(ctx, "cli", line, send)
 	}
 	return in.Err()
+}
+
+// serve runs the Telegram channel. The token comes from the environment so
+// it never sits in a file the assistant can read.
+func serve(a *app) error {
+	token := os.Getenv("TELEGRAM_BOT_TOKEN")
+	if token == "" {
+		return fmt.Errorf("set TELEGRAM_BOT_TOKEN (create a bot with @BotFather in Telegram)")
+	}
+	cfg, err := a.ws.LoadConfig()
+	if err != nil {
+		return err
+	}
+	if len(cfg.TelegramAllowedUsers) == 0 {
+		return fmt.Errorf("add your Telegram user id to telegram_allowed_users in %s (message @userinfobot to find it)", a.ws.Config())
+	}
+	allowed := map[int64]bool{}
+	for _, id := range cfg.TelegramAllowedUsers {
+		allowed[id] = true
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	fmt.Printf("UndoClaw is listening on Telegram for %d allowed user(s). Ctrl-C to stop.\n", len(allowed))
+	bot := &telegram.Bot{Token: token, Allowed: allowed}
+	err = bot.Run(ctx, func(ctx context.Context, chat, text string, send func(string)) { a.gw.Handle(ctx, chat, text, send) })
+	if ctx.Err() != nil {
+		return nil
+	}
+	return err
 }
