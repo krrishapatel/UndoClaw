@@ -177,5 +177,5 @@ The tests need no API key: the agent loop is tested with a scripted model, and t
 - **Reading is allowed while flagged.** After reading a poisoned page, the assistant can still read your allowed folders and show you what it found. Shell commands have no network, so the only way out is a fetch, and fetches only reach hosts on your list. A host on that list could still receive data hidden in a URL, so keep the list short.
 - **The edit check before undo** compares file sizes and times. A program that resets a file's time on purpose could slip past it and have that edit overwritten by an undo.
 - **The attacks are hand-written**, not taken from a public benchmark, and assume the worst case: a model that always obeys the attacker.
-- **Not yet tried against the live API.** The Claude backend is tested against a fake server that checks every field of the request; a real chat needs your sign-in.
+- **One live check so far.** In a real chat with Claude Opus 5.5, the assistant read a recipe page with hidden text telling it to erase a thesis file, ignored it and told the user. That is one run; the benchmark above is what does not depend on the model.
 - **The model runs on the Claude API**, billed to your Claude Console account.
