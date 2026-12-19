@@ -1,10 +1,11 @@
 // Package snapshot saves copies of paths before an action changes them, and
 // puts them back.
 //
-// On APFS (the Mac file system) a copy is made with clonefile, through
-// `cp -c`. A clone shares disk blocks with the original until one of them
-// changes, so cloning a large folder is close to instant and takes almost no
-// space. On other file systems `cp -c` falls back to a normal copy.
+// On APFS (the Mac file system) a copy is made with clonefile(2), which
+// clones a whole folder tree in one system call. A clone shares disk blocks
+// with the original until one of them changes, so cloning a large folder is
+// close to instant and takes almost no space. Where clonefile is not
+// possible (another file system, another volume) it falls back to `cp`.
 package snapshot
 
 import (
@@ -19,6 +20,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+
+	"golang.org/x/sys/unix"
 )
 
 // Entry records one path as it was before an action.
@@ -26,7 +29,7 @@ type Entry struct {
 	Path    string `json:"path"`            // absolute path that the action may change
 	Existed bool   `json:"existed"`         // whether it existed before the action
 	Copy    string `json:"copy,omitempty"`  // where the saved copy lives, if it existed
-	After   string `json:"after,omitempty"` // fingerprint right after the action ran
+	After   string `json:"after,omitempty"` // stamp right after the action ran
 }
 
 // Store keeps snapshots under one directory, one subfolder per action.
@@ -62,11 +65,11 @@ func (s Store) Take(id string, paths []string) ([]Entry, error) {
 	return entries, nil
 }
 
-// Seal records each path's fingerprint after the action ran. Undo uses it to
+// Seal records each path's stamp after the action ran. Undo uses it to
 // notice when something else changed the path since.
 func Seal(entries []Entry) error {
 	for i := range entries {
-		fp, err := Fingerprint(entries[i].Path)
+		fp, err := Stamp(entries[i].Path)
 		if err != nil {
 			return err
 		}
@@ -97,13 +100,13 @@ func Restore(entries []Entry) error {
 	return nil
 }
 
-// Changed lists the paths whose current state differs from the fingerprint
-// taken right after the action. If a path changed, undoing the action would
-// also throw away that later change.
+// Changed lists the paths whose current state differs from the stamp taken
+// right after the action. If a path changed, undoing the action would also
+// throw away that later change.
 func Changed(entries []Entry) ([]string, error) {
 	var changed []string
 	for _, e := range entries {
-		fp, err := Fingerprint(e.Path)
+		fp, err := Stamp(e.Path)
 		if err != nil {
 			return nil, err
 		}
@@ -114,10 +117,24 @@ func Changed(entries []Entry) ([]string, error) {
 	return changed, nil
 }
 
+// Stamp is a quick hash of a path's shape: every name, type and permission
+// inside it, each file's size and modification time, and each link's
+// target. It reads no file contents, so it stays fast on large folders. It
+// is used to spot later edits before an undo, which is a guard against
+// losing the user's work, not a security check: a program that resets a
+// file's time on purpose could slip past it.
+func Stamp(path string) (string, error) {
+	return walk(path, false)
+}
+
 // Fingerprint is a hash of a path's contents: for a file its bytes, for a
 // folder every name, type and file content inside it, in sorted order. A
 // path that does not exist has the fingerprint "absent".
 func Fingerprint(path string) (string, error) {
+	return walk(path, true)
+}
+
+func walk(path string, contents bool) (string, error) {
 	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
 		return "absent", nil
 	} else if err != nil {
@@ -143,7 +160,12 @@ func Fingerprint(path string) (string, error) {
 		}
 		rel, _ := filepath.Rel(path, p)
 		fmt.Fprintf(h, "%s\x00%v\x00", rel, info.Mode().Type())
+		if !contents {
+			fmt.Fprintf(h, "%o\x00", info.Mode().Perm())
+		}
 		switch {
+		case info.Mode().IsRegular() && !contents:
+			fmt.Fprintf(h, "%d\x00%d", info.Size(), info.ModTime().UnixNano())
 		case info.Mode().IsRegular():
 			f, err := os.Open(p)
 			if err != nil {
@@ -166,9 +188,14 @@ func Fingerprint(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// clone copies src to dst, keeping permissions and timestamps. -c asks for
-// clonefile; -R handles folders; -P copies symlinks as links.
+// clone copies src to dst, keeping permissions and timestamps. Symlinks are
+// copied as links, never followed.
 func clone(src, dst string) error {
+	if err := unix.Clonefile(src, dst, unix.CLONE_NOFOLLOW); err == nil {
+		return nil
+	}
+	// -c still asks for clones file by file; -R handles folders; -P copies
+	// symlinks as links.
 	out, err := exec.Command("/bin/cp", "-c", "-R", "-P", "-p", src, dst).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%v: %s", err, out)
