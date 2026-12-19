@@ -22,12 +22,13 @@ import (
 
 	"github.com/krrishapatel/UndoClaw/internal/agent"
 	"github.com/krrishapatel/UndoClaw/internal/channel"
-	"github.com/krrishapatel/UndoClaw/internal/discord"
 	"github.com/krrishapatel/UndoClaw/internal/cost"
+	"github.com/krrishapatel/UndoClaw/internal/discord"
 	"github.com/krrishapatel/UndoClaw/internal/gateway"
 	"github.com/krrishapatel/UndoClaw/internal/imessage"
 	"github.com/krrishapatel/UndoClaw/internal/journal"
 	"github.com/krrishapatel/UndoClaw/internal/policy"
+	signalapp "github.com/krrishapatel/UndoClaw/internal/signal"
 	"github.com/krrishapatel/UndoClaw/internal/slack"
 	"github.com/krrishapatel/UndoClaw/internal/snapshot"
 	"github.com/krrishapatel/UndoClaw/internal/telegram"
@@ -232,6 +233,9 @@ func channels(cfg workspace.Config) ([]channel.Channel, []string) {
 		if tok, ok := need("Discord", "DISCORD_BOT_TOKEN"); ok {
 			out = append(out, &discord.Bot{Token: tok, Allowed: cfg.DiscordAllowedUsers})
 		}
+	}
+	if len(cfg.SignalAllowed) > 0 {
+		out = append(out, &signalapp.Client{Account: cfg.SignalAccount, Allowed: cfg.SignalAllowed})
 	}
 	if len(cfg.SlackAllowedUsers) > 0 {
 		if tok, ok := need("Slack", "SLACK_BOT_TOKEN"); ok {
