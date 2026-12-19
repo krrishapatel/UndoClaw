@@ -1,0 +1,243 @@
+// Package gateway sits between chat channels and the agent. It keeps one
+// session per chat, handles the commands that never go to the model (undo,
+// history, new), and routes yes/no answers to tool calls waiting for
+// approval.
+//
+// Undo is handled here on purpose, outside the model: "undo" must work even
+// when the model is confused or the API is down, and text the model read
+// must never be able to trigger or block an undo.
+package gateway
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/krrishapatel/ClawBack/internal/agent"
+	"github.com/krrishapatel/ClawBack/internal/journal"
+	"github.com/krrishapatel/ClawBack/internal/snapshot"
+	"github.com/krrishapatel/ClawBack/internal/tools"
+	"github.com/krrishapatel/ClawBack/internal/undo"
+)
+
+// Send delivers a message to one chat.
+type Send func(text string)
+
+// Gateway routes messages. Create it with New.
+type Gateway struct {
+	Agent   *agent.Agent
+	Journal *journal.Journal
+	Store   snapshot.Store
+
+	mu       sync.Mutex
+	sessions map[string]*chat
+}
+
+type chat struct {
+	session *agent.Session
+	send    Send
+	busy    bool
+	pending chan bool // set while a tool call waits for yes/no
+}
+
+// New builds a gateway and installs its approval function on the executor.
+func New(a *agent.Agent, j *journal.Journal, store snapshot.Store) *Gateway {
+	g := &Gateway{Agent: a, Journal: j, Store: store, sessions: map[string]*chat{}}
+	a.Exec.Approve = g.approve
+	return g
+}
+
+type chatKey struct{}
+
+// Handle processes one incoming message from chat id. Replies go to send.
+// It returns right away; a model turn runs in the background.
+func (g *Gateway) Handle(ctx context.Context, id, text string, send Send) {
+	g.mu.Lock()
+	c, ok := g.sessions[id]
+	if !ok {
+		c = &chat{session: &agent.Session{ID: id}}
+		g.sessions[id] = c
+	}
+	c.send = send
+	pending := c.pending
+	busy := c.busy
+	g.mu.Unlock()
+
+	text = strings.TrimSpace(text)
+	if pending != nil {
+		switch strings.ToLower(text) {
+		case "yes", "y", "ok", "approve":
+			pending <- true
+		case "no", "n", "deny", "stop":
+			pending <- false
+		default:
+			send("A change is waiting for your answer. Reply yes or no.")
+		}
+		return
+	}
+	if reply, ok := g.command(id, c, text); ok {
+		send(reply)
+		return
+	}
+	if busy {
+		send("Still working on the last message.")
+		return
+	}
+	g.mu.Lock()
+	c.busy = true
+	g.mu.Unlock()
+	go func() {
+		defer func() {
+			g.mu.Lock()
+			c.busy = false
+			g.mu.Unlock()
+		}()
+		g.turn(context.WithValue(ctx, chatKey{}, c), c, text)
+	}()
+}
+
+func (g *Gateway) turn(ctx context.Context, c *chat, text string) {
+	ev := agent.Events{
+		ToolCall: func(name, summary string) {},
+		Tainted: func(source string) {
+			c.send(fmt.Sprintf("(Read text from outside your workspace: %s. Changes now need your yes until you send /new.)", source))
+		},
+	}
+	answer, err := g.Agent.Turn(ctx, c.session, text, ev)
+	if strings.TrimSpace(answer) != "" {
+		c.send(answer)
+	}
+	if err != nil {
+		c.send("Error: " + err.Error())
+	}
+}
+
+// approve is the executor's Approver: it asks in the chat that started the
+// turn and waits for yes or no.
+func (g *Gateway) approve(ctx context.Context, tool string, call *tools.Call, reason string) (bool, error) {
+	c, ok := ctx.Value(chatKey{}).(*chat)
+	if !ok {
+		return false, errors.New("no chat to ask for approval")
+	}
+	ch := make(chan bool, 1)
+	g.mu.Lock()
+	c.pending = ch
+	g.mu.Unlock()
+	defer func() {
+		g.mu.Lock()
+		c.pending = nil
+		g.mu.Unlock()
+	}()
+	c.send(fmt.Sprintf("Approve? %s\nWhy I'm asking: %s.\nReply yes or no.", call.Summary, reason))
+	select {
+	case ok := <-ch:
+		return ok, nil
+	case <-time.After(10 * time.Minute):
+		c.send("No answer in 10 minutes; skipped it.")
+		return false, nil
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+}
+
+const help = `Commands:
+undo          undo the last change
+undo 3        undo the last 3 changes
+undo! 3       undo even if a file changed since (overwrites that change)
+history       list recent changes
+/new          start a fresh conversation (also clears the untrusted-text flag)
+/help         this list
+Anything else goes to the assistant.`
+
+// command handles messages that never reach the model.
+func (g *Gateway) command(id string, c *chat, text string) (string, bool) {
+	fields := strings.Fields(strings.ToLower(text))
+	if len(fields) == 0 {
+		return "", false
+	}
+	switch fields[0] {
+	case "/help", "help":
+		return help, true
+	case "/new":
+		c.session.Reset()
+		return "Started a new conversation.", true
+	case "history", "/history":
+		n := 10
+		if len(fields) > 1 {
+			if v, err := strconv.Atoi(fields[1]); err == nil {
+				n = v
+			}
+		}
+		return g.history(n), true
+	case "undo", "/undo", "undo!", "/undo!":
+		if len(fields) > 2 {
+			return "", false // "undo the thing I did to my notes" is a request for the model
+		}
+		n := 1
+		if len(fields) == 2 {
+			v, err := strconv.Atoi(fields[1])
+			if err != nil {
+				return "", false
+			}
+			n = v
+		}
+		force := strings.HasSuffix(fields[0], "!")
+		return g.undo(n, force), true
+	}
+	return "", false
+}
+
+func (g *Gateway) undo(n int, force bool) string {
+	res, err := undo.Last(g.Journal, g.Store, n, force)
+	var conflict *undo.ConflictError
+	if errors.As(err, &conflict) {
+		return fmt.Sprintf("Did not undo anything: %s was changed after the assistant changed it (%s). Send undo! %d to undo anyway and lose that later change.",
+			strings.Join(conflict.Paths, ", "), conflict.Action.Summary, n)
+	}
+	if err != nil {
+		return "Undo failed: " + err.Error()
+	}
+	var b strings.Builder
+	if len(res.Undone) == 0 {
+		b.WriteString("Nothing to undo.")
+	}
+	for _, a := range res.Undone {
+		fmt.Fprintf(&b, "Undid: %s\n", a.Summary)
+	}
+	for _, a := range res.Skipped {
+		fmt.Fprintf(&b, "Can't undo (it reached outside this computer): %s\n", a.Summary)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func (g *Gateway) history(n int) string {
+	acts, err := g.Journal.Actions()
+	if err != nil {
+		return "Could not read the journal: " + err.Error()
+	}
+	if len(acts) == 0 {
+		return "No changes yet."
+	}
+	if len(acts) > n {
+		acts = acts[len(acts)-n:]
+	}
+	var b strings.Builder
+	for i := len(acts) - 1; i >= 0; i-- {
+		a := acts[i]
+		mark := ""
+		switch {
+		case a.Status == journal.Undone:
+			mark = " (undone)"
+		case a.Status == journal.Failed:
+			mark = " (failed, rolled back)"
+		case a.External:
+			mark = " (can't be undone)"
+		}
+		fmt.Fprintf(&b, "%s  %s%s\n", a.Time.Local().Format("Jan 2 15:04"), a.Summary, mark)
+	}
+	return strings.TrimSpace(b.String())
+}
