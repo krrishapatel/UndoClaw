@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/krrishapatel/takeback/internal/journal"
-	"github.com/krrishapatel/takeback/internal/snapshot"
+	"github.com/krrishapatel/ClawBack/internal/journal"
+	"github.com/krrishapatel/ClawBack/internal/snapshot"
 )
 
 // Result describes what one undo call did.

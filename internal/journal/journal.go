@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/krrishapatel/takeback/internal/snapshot"
+	"github.com/krrishapatel/ClawBack/internal/snapshot"
 )
 
 // Status of an action.

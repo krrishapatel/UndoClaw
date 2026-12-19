@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/krrishapatel/takeback/internal/journal"
-	"github.com/krrishapatel/takeback/internal/snapshot"
+	"github.com/krrishapatel/ClawBack/internal/journal"
+	"github.com/krrishapatel/ClawBack/internal/snapshot"
 )
 
 type env struct {

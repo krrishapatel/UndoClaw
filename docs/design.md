@@ -1,6 +1,6 @@
 # Design
 
-takeback is a personal AI assistant you message from Telegram or a terminal, which then does things on your Mac: reads and edits files, runs commands, fetches web pages. It follows the shape of OpenClaw (a long-running gateway, chat channels, an agent loop, a workspace of plain markdown files, skills). The difference is what happens around every action.
+clawback is a personal AI assistant you message from Telegram or a terminal, which then does things on your Mac: reads and edits files, runs commands, fetches web pages. It follows the shape of OpenClaw (a long-running gateway, chat channels, an agent loop, a workspace of plain markdown files, skills). The difference is what happens around every action.
 
 ## The problem
 
@@ -40,20 +40,20 @@ policy check  ->  taint check  ->  snapshot  ->  sandboxed run  ->  journal entr
 | journal | `internal/journal` | append-only log of actions, one JSON line each |
 | snapshots | `internal/snapshot` | copy-on-write copies of paths before they change, and restore |
 | undo | `internal/undo` | reverses journal entries newest first |
-| policy | `internal/policy` | parses `policy.yaml`, answers "may this call run?" |
+| policy | `internal/policy` | parses `policy.json`, answers "may this call run?" |
 | sandbox | `internal/sandbox` | builds a `sandbox-exec` profile per shell call and runs it |
 | tools | `internal/tools` | read, write, delete, move, list, shell, fetch, memory |
 | agent | `internal/agent` | the loop: model, tool calls, results, taint tracking |
 | channels | `internal/channel` | terminal and Telegram |
-| workspace | `internal/workspace` | `~/.takeback`: AGENTS.md, SOUL.md, USER.md, memory, skills |
+| workspace | `internal/workspace` | `~/.clawback`: AGENTS.md, SOUL.md, USER.md, memory, skills |
 
 ## Workspace layout
 
 Like OpenClaw, the assistant's identity and memory are plain files you can read and edit.
 
 ```
-~/.takeback/
-  policy.yaml        what the assistant may touch
+~/.clawback/
+  policy.json        what the assistant may touch
   AGENTS.md          operating instructions
   SOUL.md            personality and tone
   USER.md            facts about you
