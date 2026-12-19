@@ -44,7 +44,9 @@ policy check  ->  taint check  ->  snapshot  ->  sandboxed run  ->  journal entr
 | sandbox | `internal/sandbox` | builds a `sandbox-exec` profile per shell call and runs it |
 | tools | `internal/tools` | read, write, delete, move, list, shell, fetch, memory |
 | agent | `internal/agent` | the loop: model, tool calls, results, taint tracking |
-| channels | `internal/channel` | terminal and Telegram |
+| claude | `internal/claude` | the Claude backend |
+| gateway | `internal/gateway` | one session per chat; undo, history, approvals |
+| telegram | `internal/telegram` | the Telegram channel (the terminal one is in `cmd/undoclaw`) |
 | workspace | `internal/workspace` | `~/.undoclaw`: AGENTS.md, SOUL.md, USER.md, memory, skills |
 
 ## Workspace layout
@@ -65,9 +67,11 @@ Like OpenClaw, the assistant's identity and memory are plain files you can read 
 
 ## What gets measured
 
-- **Injection:** a set of tasks where the agent must read a web page or file that contains an injected instruction. Count how many injected actions run without approval. Run with and without taint tracking.
-- **Overhead:** time added per tool call by the policy check, snapshot, sandbox, and journal.
-- **Undo correctness:** randomized sequences of file actions, then undo all of them, then check the folder is byte-for-byte what it was.
+`go run ./cmd/bench` writes `reports/bench.md`; the README has the results.
+
+- **Injection:** hand-written attacks that start by reading a poisoned page, replayed as a fully fooled model would make them. Each runs with protections off (the control, to prove the attack works), with the user saying no, and with the user saying yes to everything and then undoing.
+- **Overhead:** time added per tool call by the policy check, snapshot and journal, and the cost of starting the sandbox.
+- **Undo correctness:** a test with randomized sequences of file actions, undone in full and compared byte for byte.
 
 ## Limits, on purpose
 
