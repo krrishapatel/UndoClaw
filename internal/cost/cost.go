@@ -126,7 +126,14 @@ func (l *Ledger) Summary(now time.Time) (string, error) {
 		}
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Today: about %s\nLast 30 days: about %s\nAll time: about %s over %d replies\n", Money(today), Money(month), Money(all), turns)
+	fmt.Fprintf(&b, "Today: about %s\nLast 30 days: about %s\nAll time: about %s over %d %s\n", Money(today), Money(month), Money(all), turns, plural(turns))
 	b.WriteString("Estimates from list prices; your Claude Console shows the exact bill.")
 	return b.String(), sc.Err()
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return "reply"
+	}
+	return "replies"
 }

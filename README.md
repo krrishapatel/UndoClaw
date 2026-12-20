@@ -1,6 +1,6 @@
 # UndoClaw
 
-A personal AI assistant you text from Telegram or a terminal. It acts on your Mac: it reads and edits files, runs shell commands and fetches web pages. It is built like OpenClaw (a gateway, chat channels, an agent loop, a workspace of plain markdown files, skills), with three things added around every action:
+A personal AI assistant you text from iMessage, Telegram, Discord, Slack, Signal or a terminal. It acts on your Mac: it reads and edits files, runs shell commands, fetches web pages, runs tasks on a schedule, and reaches your email or calendar through tool servers. It is built like OpenClaw (a gateway, chat channels, an agent loop, a workspace of plain markdown files, skills), with three things added around every action:
 
 1. **Limits.** Every tool call is checked against a policy file you write: which folders it may read, which it may change, which it may never touch, which websites it may reach. Shell commands run inside the macOS kernel sandbox with a profile built for that one call, so a command cannot write outside its folders or open a network connection, whatever it tries.
 2. **Undo.** Before anything changes on disk, the affected paths are cloned into a snapshot, and the action goes into an append-only journal. Texting `undo 3` rolls back the last three actions.
@@ -79,9 +79,9 @@ A test runs 40 random sequences of 25 actions each (writes, deletes, moves, fold
 ## How it works
 
 ```
-Telegram / terminal
+iMessage / Telegram / Discord / Slack / Signal / terminal / schedule
     |
-gateway         one session per chat; handles undo, history, /new, yes/no
+gateway         one session per chat; handles undo, history, /cost, /new, yes/no
     |
 agent loop      Claude with tools, through the Messages API
     |
@@ -104,7 +104,10 @@ Every tool first returns a plan (which paths it will change, whether it reaches 
 | agent | `internal/agent` | the loop, and the flag for text from outside |
 | claude | `internal/claude` | the Claude backend |
 | gateway | `internal/gateway` | chats, commands, approvals |
-| telegram | `internal/telegram` | Telegram bot over long polling, with an allow list of user ids |
+| channels | `internal/imessage`, `telegram`, `discord`, `slack`, `signal` | one file each; all share the gateway, so undo and approvals work the same everywhere |
+| schedule | `internal/schedule` | runs prompts on a timer and sends the answer to a chat |
+| tool servers | `internal/mcp` | Model Context Protocol client for email, calendar and other servers |
+| cost | `internal/cost` | tokens and cents per reply, totals in `usage.jsonl` |
 | workspace | `internal/workspace` | `~/.undoclaw`: AGENTS.md, SOUL.md, USER.md, memory, skills |
 
 The Claude backend uses adaptive thinking, sets the effort level explicitly, caches the stable part of each request, and turns on the API's server-side fallback, so a request a safety classifier declines is retried on another model instead of failing. It uses the Messages API with a hand-written tool loop, because the loop, sandbox and snapshots must run on your own Mac and some tool calls have to wait for your answer in chat.
@@ -140,13 +143,46 @@ Sign in to the Claude API with `ant auth login`, or set `ANTHROPIC_API_KEY`. The
 ./undoclaw chat
 ```
 
-For Telegram, create a bot with @BotFather, put your own Telegram user id in `telegram_allowed_users` in `~/.undoclaw/config.json`, and run:
+Each reply ends with what it cost, like `(4,200 tokens in, 450 out, about 2.1¢)`, and `/cost` shows today's and this month's totals. These are estimates from list prices; the Claude Console has the exact bill.
 
-```bash
-TELEGRAM_BOT_TOKEN=... ./undoclaw serve
+### Chat apps
+
+`./undoclaw serve` runs every chat app that is set up in `~/.undoclaw/config.json`. Each one stays off until its allow list has someone on it, and messages from anyone else are ignored. Tokens go in environment variables, never in a file the assistant could read.
+
+| App | In config.json | Also needs |
+|---|---|---|
+| iMessage | `"imessage_allowed": ["+15551234567", "you@icloud.com"]` | Full Disk Access for the app that runs UndoClaw (System Settings, Privacy & Security), so it can read the Messages database |
+| Telegram | `"telegram_allowed_users": [12345678]` | `TELEGRAM_BOT_TOKEN`, from @BotFather |
+| Discord | `"discord_allowed_users": ["123456789012345678"]` | `DISCORD_BOT_TOKEN`; the bot must share a server with you |
+| Slack | `"slack_allowed_users": ["U012ABCDEF"]` | `SLACK_BOT_TOKEN` for an app with the `im:history`, `im:write` and `chat:write` scopes |
+| Signal | `"signal_account": "+15550001111", "signal_allowed": ["+15551234567"]` | [signal-cli](https://github.com/AsamK/signal-cli), registered to a number for the bot |
+
+iMessage answers only one-to-one chats, so nobody in a group chat can command it. If you text it from the same Apple ID the Mac uses, your own replies come back into the database too; every reply starts with 🦞 so it can tell them apart. A second Apple ID for the Mac avoids the question.
+
+WhatsApp is left out on purpose. The official route needs a Meta business account, and the unofficial libraries break WhatsApp's terms and can get a number banned.
+
+### Scheduled tasks
+
+```json
+"schedule": [
+  {"name": "morning", "at": "08:00", "prompt": "What's new in ~/Downloads since yesterday?", "to": "imsg:+15551234567"},
+  {"name": "inbox", "every": "2h", "prompt": "Anything urgent in my email?", "to": "tg:12345678"}
+]
 ```
 
-Messages from anyone else are ignored.
+A scheduled prompt goes through the same checks as a message you type: its changes land in the undo history, and anything that needs approval asks in that chat and waits.
+
+### Email, calendar and other tool servers
+
+UndoClaw can use any tool server that speaks the Model Context Protocol, such as one for Gmail or Google Calendar:
+
+```json
+"mcp_servers": {
+  "calendar": {"command": "npx", "args": ["-y", "some-calendar-mcp-server"], "read_only": ["list_events"]}
+}
+```
+
+A server's actions happen outside the Mac, where undo cannot reach, so every tool from a server asks you first, showing exactly what it will send, unless you list it in `read_only`. `./undoclaw mcp` lists each server's tools and which ones the server says only read. Whatever a server returns, such as an email's text, counts as text from outside, so changes after it need your yes.
 
 ### Commands
 
@@ -155,6 +191,7 @@ Messages from anyone else are ignored.
 | `undo`, `undo 3` | undo the last action, or the last 3 |
 | `undo! 3` | undo even if a file changed since (loses that later change) |
 | `history` | list recent actions |
+| `/cost` | what the assistant has cost today, this month and in total |
 | `/new` | start a new conversation, which also clears the flag for text from outside |
 | `yes` / `no` | answer an approval question |
 
@@ -172,7 +209,10 @@ The tests need no API key: the agent loop is tested with a scripted model, and t
 ## Limits
 
 - **macOS only.** The sandbox uses `sandbox-exec`, which Apple marks as deprecated but which still works on current macOS. A Linux version would use Landlock and namespaces behind the same interface.
-- **Undo covers files.** It cannot unsend a message or take back a web request. Actions with effects outside the machine are marked as not undoable and always need approval.
+- **Undo covers files.** It cannot unsend an email or take back a calendar invite. Those always ask first, but once you say yes, they are out.
+- **Tool servers run outside the sandbox.** They need the network to reach your email or calendar, so they run as you, with your access. Only add servers you trust.
+- **Full Disk Access for iMessage is wide.** The UndoClaw process can then read almost any file. The assistant's tools still cannot, because the file tools check the policy and shell commands run in a sandbox built from the policy, but a bug in UndoClaw itself would have more reach.
+- **Chat apps are polled.** Discord, Slack and iMessage are checked every 2 to 3 seconds, which keeps the code small and needs no public address. Replies can lag by that much.
 - **A fooled model can still mislead you in its reply.** UndoClaw controls what the assistant does, and has no say over what it writes to you.
 - **Reading is allowed while flagged.** After reading a poisoned page, the assistant can still read your allowed folders and show you what it found. Shell commands have no network, so the only way out is a fetch, and fetches only reach hosts on your list. A host on that list could still receive data hidden in a URL, so keep the list short.
 - **The edit check before undo** compares file sizes and times. A program that resets a file's time on purpose could slip past it and have that edit overwritten by an undo.

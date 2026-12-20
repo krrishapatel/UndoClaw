@@ -23,7 +23,7 @@ Make every action safe to take, by making every action reversible and limited.
 Same parts as OpenClaw, with three added (policy, sandbox, journal).
 
 ```
-channels (cli, telegram)
+channels (cli, imessage, telegram, discord, slack, signal, schedule)
     |  messages in, replies out
 gateway  -------------------- one session per chat
     |
@@ -46,7 +46,10 @@ policy check  ->  taint check  ->  snapshot  ->  sandboxed run  ->  journal entr
 | agent | `internal/agent` | the loop: model, tool calls, results, taint tracking |
 | claude | `internal/claude` | the Claude backend |
 | gateway | `internal/gateway` | one session per chat; undo, history, approvals |
-| telegram | `internal/telegram` | the Telegram channel (the terminal one is in `cmd/undoclaw`) |
+| channels | `internal/imessage`, `telegram`, `discord`, `slack`, `signal` | one per chat app, behind one interface (the terminal one is in `cmd/undoclaw`) |
+| schedule | `internal/schedule` | prompts on a timer, answered into a chat |
+| tool servers | `internal/mcp` | MCP client; every server tool counts as not undoable unless marked read only |
+| cost | `internal/cost` | tokens and cents per reply |
 | workspace | `internal/workspace` | `~/.undoclaw`: AGENTS.md, SOUL.md, USER.md, memory, skills |
 
 ## Workspace layout
