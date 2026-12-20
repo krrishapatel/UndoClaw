@@ -23,9 +23,10 @@ import (
 
 // Client runs signal-cli.
 type Client struct {
-	Account string   // the bot's number, e.g. +15550001111
-	Allowed []string // numbers allowed to talk to it
-	CLI     string   // path to signal-cli; default "signal-cli"
+	Account string        // the bot's number, e.g. +15550001111
+	Allowed []string      // numbers allowed to talk to it
+	CLI     string        // path to signal-cli; default "signal-cli"
+	Retry   time.Duration // wait after a failed receive; default 5s
 	Log     *log.Logger
 }
 
@@ -48,6 +49,9 @@ func (c *Client) setup() error {
 	}
 	if c.Log == nil {
 		c.Log = log.Default()
+	}
+	if c.Retry == 0 {
+		c.Retry = 5 * time.Second
 	}
 	if c.Account == "" || len(c.Allowed) == 0 {
 		return errors.New("signal needs signal_account and signal_allowed")
@@ -78,7 +82,7 @@ func (c *Client) Run(ctx context.Context, h channel.Handler) error {
 			}
 			c.Log.Printf("signal: %v: %s", err, strings.TrimSpace(stderr.String()))
 			select {
-			case <-time.After(5 * time.Second):
+			case <-time.After(c.Retry):
 			case <-ctx.Done():
 			}
 			continue

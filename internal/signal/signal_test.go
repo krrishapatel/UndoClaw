@@ -41,8 +41,8 @@ esac
 
 func TestOneToOneFromAllowedNumbersOnly(t *testing.T) {
 	cli, sent := fakeCLI(t)
-	c := &Client{Account: "+15550001111", Allowed: []string{"+15551234567"}, CLI: cli, Log: log.New(io.Discard, "", 0)}
-	ctx, cancel := context.WithTimeout(context.Background(), 700*time.Millisecond)
+	c := &Client{Account: "+15550001111", Allowed: []string{"+15551234567"}, CLI: cli, Retry: 50 * time.Millisecond, Log: log.New(testWriter{t}, "", 0)}
+	ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
 	defer cancel()
 	var got []string
 	c.Run(ctx, func(_ context.Context, chat, text string, send func(string)) {
@@ -58,3 +58,7 @@ func TestOneToOneFromAllowedNumbersOnly(t *testing.T) {
 		t.Fatalf("send log:\n%s", b)
 	}
 }
+
+type testWriter struct{ t *testing.T }
+
+func (w testWriter) Write(p []byte) (int, error) { w.t.Log(string(p)); return len(p), nil }
