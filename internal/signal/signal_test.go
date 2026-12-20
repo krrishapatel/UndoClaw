@@ -2,7 +2,6 @@ package signal
 
 import (
 	"context"
-	"io"
 	"log"
 	"os"
 	"path/filepath"
