@@ -43,6 +43,7 @@ type Config struct {
 
 	TelegramAllowedUsers []int64  `json:"telegram_allowed_users,omitempty"` // Telegram user ids
 	IMessageAllowed      []string `json:"imessage_allowed,omitempty"`       // phone numbers and Apple IDs
+	IMessageSelf         bool     `json:"imessage_self,omitempty"`          // the Mac uses your own Apple ID; you text yourself
 	DiscordAllowedUsers  []string `json:"discord_allowed_users,omitempty"`  // Discord user ids
 	SlackAllowedUsers    []string `json:"slack_allowed_users,omitempty"`    // Slack member ids
 	SignalAccount        string   `json:"signal_account,omitempty"`         // the bot's own Signal number

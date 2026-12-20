@@ -137,3 +137,34 @@ func TestUnreadableDatabaseExplainsFullDiskAccess(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestSelfChat(t *testing.T) {
+	db := fakeDB(t)
+	sql(t, db, "INSERT INTO handle VALUES (3, 'me@icloud.com'); INSERT INTO chat VALUES (4, 'me@icloud.com', 45);")
+	var sent []string
+	c := &Channel{
+		DB: db, Allowed: []string{"me@icloud.com"}, Self: true, Poll: 50 * time.Millisecond,
+		Log:    log.New(io.Discard, "", 0),
+		Sender: func(_ context.Context, to, text string) error { sent = append(sent, to); return nil },
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
+	defer cancel()
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		addMessage(t, db, 4, 0, 1, "history", "")           // typed on the iPhone, stored as sent by me
+		addMessage(t, db, 4, 3, 0, "history", "")           // the received copy of the same text
+		addMessage(t, db, 4, 0, 1, Marker+"No changes", "") // the assistant's own reply
+		addMessage(t, db, 1, 0, 1, "hey are you free", "")  // me texting someone else: never
+	}()
+	var got []string
+	c.Run(ctx, func(_ context.Context, chat, text string, send func(string)) {
+		got = append(got, chat+" "+text)
+		send("ok")
+	})
+	if len(got) != 1 || got[0] != "imsg:me@icloud.com history" {
+		t.Fatalf("got %q", got)
+	}
+	if len(sent) != 1 || sent[0] != "me@icloud.com" {
+		t.Fatalf("sent to %q", sent)
+	}
+}

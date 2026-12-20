@@ -41,12 +41,19 @@ const Marker = "🦞 "
 
 // Channel reads and sends iMessages.
 type Channel struct {
-	DB      string                                           // default ~/Library/Messages/chat.db
-	Allowed []string                                         // phone numbers and Apple IDs
+	DB      string   // default ~/Library/Messages/chat.db
+	Allowed []string // phone numbers and Apple IDs
+	// Self is for a Mac signed in with your own Apple ID: you text
+	// yourself, and those texts can be stored as sent by you. With Self
+	// on, messages you send in the chat with your own allowed handle count
+	// too. Leave it off if the allow list has anyone else's number, or
+	// your texts to them would reach the assistant.
+	Self    bool
 	Poll    time.Duration                                    // default 2s
 	Sender  func(ctx context.Context, to, text string) error // default AppleScript
 	Log     *log.Logger
 	allowed map[string]bool
+	recent  map[string]time.Time // text -> when it was last handled, to drop duplicate copies
 }
 
 func (c *Channel) Prefix() string { return "imsg" }
@@ -81,6 +88,7 @@ func (c *Channel) setup() error {
 	if c.Log == nil {
 		c.Log = log.Default()
 	}
+	c.recent = map[string]time.Time{}
 	c.allowed = map[string]bool{}
 	for _, a := range c.Allowed {
 		c.allowed[Normalize(a)] = true
@@ -123,7 +131,18 @@ func (c *Channel) Run(ctx context.Context, h channel.Handler) error {
 			if !c.accept(r, text) {
 				continue
 			}
+			// A text to yourself can be stored twice, once sent and once
+			// received. Handle the same words in the same chat only once
+			// within a few seconds.
+			key := Normalize(r.Chat) + "\x00" + text
+			if t, seen := c.recent[key]; seen && time.Since(t) < 15*time.Second {
+				continue
+			}
+			c.recent[key] = time.Now()
 			to := r.Handle
+			if to == "" || r.FromMe != 0 {
+				to = r.Chat
+			}
 			h(ctx, "imsg:"+Normalize(to), text, func(s string) {
 				if err := c.send(ctx, to, s); err != nil {
 					c.Log.Printf("imessage: send failed: %v", err)
@@ -135,11 +154,11 @@ func (c *Channel) Run(ctx context.Context, h channel.Handler) error {
 
 func (c *Channel) accept(r row, text string) bool {
 	switch {
-	case r.FromMe != 0:
-		return false
 	case r.Style != directChat:
 		return false
-	case !c.allowed[Normalize(r.Handle)]:
+	case r.FromMe != 0 && !(c.Self && c.allowed[Normalize(r.Chat)]):
+		return false
+	case r.FromMe == 0 && !c.allowed[Normalize(r.Handle)]:
 		return false
 	case strings.TrimSpace(text) == "" || strings.HasPrefix(text, Marker):
 		return false
