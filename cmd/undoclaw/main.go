@@ -264,7 +264,7 @@ func channels(cfg workspace.Config) ([]channel.Channel, []string) {
 		}
 	}
 	if len(cfg.IMessageAllowed) > 0 {
-		out = append(out, &imessage.Channel{Allowed: cfg.IMessageAllowed, Self: cfg.IMessageSelf})
+		out = append(out, &imessage.Channel{Allowed: cfg.IMessageAllowed, Self: cfg.IMessageSelf, Debug: os.Getenv("UNDOCLAW_DEBUG") != ""})
 	}
 	if len(cfg.DiscordAllowedUsers) > 0 {
 		if tok, ok := need("Discord", "DISCORD_BOT_TOKEN"); ok {

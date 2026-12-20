@@ -21,11 +21,11 @@ func fakeDB(t *testing.T) string {
 	db := filepath.Join(t.TempDir(), "chat.db")
 	sql(t, db, `CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id TEXT);
 CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, chat_identifier TEXT, style INTEGER);
-CREATE TABLE message (ROWID INTEGER PRIMARY KEY, text TEXT, attributedBody BLOB, is_from_me INTEGER, handle_id INTEGER);
+CREATE TABLE message (ROWID INTEGER PRIMARY KEY, text TEXT, attributedBody BLOB, is_from_me INTEGER, handle_id INTEGER, cache_roomnames TEXT);
 CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER);
 INSERT INTO handle VALUES (1, '+15551234567'), (2, '+15550000000');
 INSERT INTO chat VALUES (1, '+15551234567', 45), (2, 'chat123', 43), (3, '+15550000000', 45);
-INSERT INTO message VALUES (1, 'old message before start', NULL, 0, 1);
+INSERT INTO message VALUES (1, 'old message before start', NULL, 0, 1, NULL);
 INSERT INTO chat_message_join VALUES (1, 1);`)
 	return db
 }
@@ -48,8 +48,11 @@ func addMessage(t *testing.T, db string, chat, handle, fromMe int, text, body st
 	if body != "" {
 		bodySQL = "X'" + body + "'"
 	}
-	sql(t, db, fmt.Sprintf("INSERT INTO message VALUES (%d, %s, %s, %d, %d); INSERT INTO chat_message_join VALUES (%d, %d);",
-		nextID, textSQL, bodySQL, fromMe, handle, chat, nextID))
+	q := fmt.Sprintf("INSERT INTO message VALUES (%d, %s, %s, %d, %d, NULL);", nextID, textSQL, bodySQL, fromMe, handle)
+	if chat > 0 { // chat 0: stored with no chat attached
+		q += fmt.Sprintf(" INSERT INTO chat_message_join VALUES (%d, %d);", chat, nextID)
+	}
+	sql(t, db, q)
 	nextID++
 }
 
@@ -165,6 +168,39 @@ func TestSelfChat(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 	if len(sent) != 1 || sent[0] != "me@icloud.com" {
+		t.Fatalf("sent to %q", sent)
+	}
+}
+
+// Messages synced from the iPhone can be stored with no chat attached.
+func TestMessagesWithNoChatAttached(t *testing.T) {
+	db := fakeDB(t)
+	sql(t, db, "INSERT INTO handle VALUES (5, '+12015550123');")
+	var sent []string
+	c := &Channel{
+		DB: db, Allowed: []string{"+12015550123"}, Self: true, Poll: 50 * time.Millisecond,
+		Log:    log.New(io.Discard, "", 0),
+		Sender: func(_ context.Context, to, text string) error { sent = append(sent, to); return nil },
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
+	defer cancel()
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		addMessage(t, db, 0, 5, 1, "history", "")           // typed on the iPhone to myself
+		addMessage(t, db, 0, 5, 0, "", archived("history")) // the received copy, text only in the body
+		// A group message with no chat attached still names its group.
+		sql(t, db, fmt.Sprintf("INSERT INTO message VALUES (%d, 'group text', NULL, 0, 5, 'chat999');", nextID))
+		nextID++
+	}()
+	var got []string
+	c.Run(ctx, func(_ context.Context, chat, text string, send func(string)) {
+		got = append(got, chat+" "+text)
+		send("ok")
+	})
+	if len(got) != 1 || got[0] != "imsg:+12015550123 history" {
+		t.Fatalf("got %q", got)
+	}
+	if len(sent) != 1 || sent[0] != "+12015550123" {
 		t.Fatalf("sent to %q", sent)
 	}
 }

@@ -49,6 +49,7 @@ type Channel struct {
 	// too. Leave it off if the allow list has anyone else's number, or
 	// your texts to them would reach the assistant.
 	Self    bool
+	Debug   bool                                             // log every new message seen and whether it was answered
 	Poll    time.Duration                                    // default 2s
 	Sender  func(ctx context.Context, to, text string) error // default AppleScript
 	Log     *log.Logger
@@ -66,6 +67,27 @@ type row struct {
 	Handle string `json:"handle"`
 	Chat   string `json:"chat"`
 	Style  int    `json:"style"`
+	Room   string `json:"room"`
+}
+
+// address is who the chat is with. Some messages, such as ones synced
+// from another device, are stored with no chat attached; for those the
+// handle says who it is with.
+func (r row) address() string {
+	if r.Chat != "" {
+		return r.Chat
+	}
+	return r.Handle
+}
+
+// direct reports whether the message is in a one-to-one chat. A message
+// with no chat attached counts as one-to-one only if it carries no group
+// name either.
+func (r row) direct() bool {
+	if r.Chat != "" {
+		return r.Style == directChat
+	}
+	return r.Room == "" && r.Handle != ""
 }
 
 // style values in the chat table
@@ -128,20 +150,29 @@ func (c *Channel) Run(ctx context.Context, h channel.Handler) error {
 			if text == "" {
 				text = DecodeBody(r.Body)
 			}
-			if !c.accept(r, text) {
+			ok := c.accept(r, text)
+			if c.Debug {
+				preview := []rune(text)
+				if len(preview) > 20 {
+					preview = preview[:20]
+				}
+				c.Log.Printf("imessage debug: id=%d from_me=%d handle=%q chat=%q style=%d text=%q answered=%v",
+					r.ID, r.FromMe, r.Handle, r.address(), r.Style, string(preview), ok)
+			}
+			if !ok {
 				continue
 			}
 			// A text to yourself can be stored twice, once sent and once
 			// received. Handle the same words in the same chat only once
 			// within a few seconds.
-			key := Normalize(r.Chat) + "\x00" + text
+			key := Normalize(r.address()) + "\x00" + text
 			if t, seen := c.recent[key]; seen && time.Since(t) < 15*time.Second {
 				continue
 			}
 			c.recent[key] = time.Now()
 			to := r.Handle
 			if to == "" || r.FromMe != 0 {
-				to = r.Chat
+				to = r.address()
 			}
 			h(ctx, "imsg:"+Normalize(to), text, func(s string) {
 				if err := c.send(ctx, to, s); err != nil {
@@ -154,9 +185,9 @@ func (c *Channel) Run(ctx context.Context, h channel.Handler) error {
 
 func (c *Channel) accept(r row, text string) bool {
 	switch {
-	case r.Style != directChat:
+	case !r.direct():
 		return false
-	case r.FromMe != 0 && !(c.Self && c.allowed[Normalize(r.Chat)]):
+	case r.FromMe != 0 && !(c.Self && c.allowed[Normalize(r.address())]):
 		return false
 	case r.FromMe == 0 && !c.allowed[Normalize(r.Handle)]:
 		return false
@@ -200,7 +231,8 @@ func (c *Channel) maxID(ctx context.Context) (int64, error) {
 
 func (c *Channel) since(ctx context.Context, last int64) ([]row, error) {
 	q := fmt.Sprintf(`SELECT m.ROWID AS id, COALESCE(m.text,'') AS text, COALESCE(hex(m.attributedBody),'') AS body,
-  m.is_from_me AS from_me, COALESCE(h.id,'') AS handle, COALESCE(ch.chat_identifier,'') AS chat, COALESCE(ch.style,0) AS style
+  m.is_from_me AS from_me, COALESCE(h.id,'') AS handle, COALESCE(ch.chat_identifier,'') AS chat, COALESCE(ch.style,0) AS style,
+  COALESCE(m.cache_roomnames,'') AS room
 FROM message m
 LEFT JOIN handle h ON m.handle_id = h.ROWID
 LEFT JOIN chat_message_join cmj ON cmj.message_id = m.ROWID
