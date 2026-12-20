@@ -17,3 +17,20 @@ func TestSplitKeepsLongRepliesUnderTheLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestPlain(t *testing.T) {
+	cases := map[string]string{
+		"I made `ideas.md` in `~/.undoclaw/files/`.":     "I made ideas.md in ~/.undoclaw/files/.",
+		"1. **Personal Reading Tracker:** log books":     "1. Personal Reading Tracker: log books",
+		"## Ideas\n- one\n- two":                         "Ideas\n• one\n• two",
+		"see [the docs](https://go.dev) for *more* info": "see the docs (https://go.dev) for more info",
+		"```go\nfmt.Println(1)\n```":                     "fmt.Println(1)",
+		"2 * 3 * 4 = 24, and file_name_here stays":       "2 * 3 * 4 = 24, and file_name_here stays",
+		"(4,547 tokens in, 747 out, about 2.8¢)":         "(4,547 tokens in, 747 out, about 2.8¢)",
+	}
+	for in, want := range cases {
+		if got := Plain(in); got != want {
+			t.Errorf("Plain(%q)\n got %q\nwant %q", in, got, want)
+		}
+	}
+}

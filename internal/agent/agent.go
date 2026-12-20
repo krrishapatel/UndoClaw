@@ -169,10 +169,12 @@ func (a *Agent) Turn(ctx context.Context, s *Session, user string, ev Events) (s
 		}
 
 		var calls []Block
+		var said []string
 		for _, b := range resp.Message.Blocks {
 			switch b.Type {
 			case "text":
 				if b.Text != "" {
+					said = append(said, b.Text)
 					if final.Len() > 0 {
 						final.WriteString("\n\n")
 					}
@@ -197,6 +199,11 @@ func (a *Agent) Turn(ctx context.Context, s *Session, user string, ev Events) (s
 			return final.String(), errors.New("the model was cut off while writing a tool call")
 		case StopEnd:
 			if len(calls) == 0 {
+				// The answer is what the model wrote last. Notes it wrote
+				// before its tool calls ("I'll create the file") repeat it.
+				if len(said) > 0 {
+					return strings.Join(said, "\n\n"), nil
+				}
 				return final.String(), nil
 			}
 		}

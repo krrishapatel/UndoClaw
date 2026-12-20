@@ -204,3 +204,12 @@ func TestMessagesWithNoChatAttached(t *testing.T) {
 		t.Fatalf("sent to %q", sent)
 	}
 }
+
+func TestRepliesArePlainText(t *testing.T) {
+	var got []string
+	c := &Channel{Sender: func(_ context.Context, to, text string) error { got = append(got, text); return nil }}
+	c.send(context.Background(), "+15551234567", "1. **Reading Tracker:** in `files/`")
+	if len(got) != 1 || got[0] != Marker+"1. Reading Tracker: in files/" {
+		t.Fatalf("sent %q", got)
+	}
+}

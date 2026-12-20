@@ -208,7 +208,7 @@ func (c *Channel) Send(ctx context.Context, chatID, text string) error {
 }
 
 func (c *Channel) send(ctx context.Context, to, text string) error {
-	for _, part := range channel.Split(text, 4000) {
+	for _, part := range channel.Split(channel.Plain(text), 4000) {
 		if err := c.Sender(ctx, to, Marker+part); err != nil {
 			return err
 		}

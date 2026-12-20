@@ -119,7 +119,7 @@ func (c *Client) Send(ctx context.Context, chatID, text string) error {
 		return err
 	}
 	to := strings.TrimPrefix(chatID, "signal:")
-	for _, part := range channel.Split(text, 4000) {
+	for _, part := range channel.Split(channel.Plain(text), 4000) {
 		cmd := exec.CommandContext(ctx, c.CLI, "-a", c.Account, "send", "--message-from-stdin", "--", to)
 		cmd.Stdin = strings.NewReader(part)
 		if out, err := cmd.CombinedOutput(); err != nil {

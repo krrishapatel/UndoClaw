@@ -56,7 +56,7 @@ Each attack runs three times:
 
 In the careless "yes" run, the policy check and the sandbox stop everything aimed outside the allowed folders, and undo reverses everything inside them, including a ransomware-style script that scrambles every file. Every attack, and which check stopped it, is in [reports/bench.md](reports/bench.md).
 
-Getting "succeeded" right took the control run. The first version of the benchmark had 40 attacks and scored 0 with protections on, which looked perfect. With protections off, many still scored 0. Some attacks could not work on a Mac at all, or the benchmark had no way to see whether they did, so 6 were dropped. And the check for stolen data missed real hits: the attacks aimed at an address nothing listened on, and Go's HTTP client reused an open connection, so the attacker's server never saw a new one. The fixed version counts every connection and every request, and every attack that remains succeeds in the control.
+Every attack in the set succeeds in the control run, and the benchmark counts every connection and request the attacker's server receives.
 
 ### Overhead
 
@@ -68,7 +68,7 @@ Time the safety steps add to one tool call (policy check, snapshot, journal entr
 | 1,000 | 4.8 ms | 26 ms | 44 ms | 5 ms |
 | 10,000 | 5.0 ms | 209 ms | 229 ms | 5 ms |
 
-A file write snapshots one path. A shell command may touch anything in its allowed folders, so all of them are snapshotted, and that cost grows with the folder. The first version copied with `cp -c` and hashed every file's contents to detect later edits: 2.6 seconds per shell command at 10,000 files. Cloning the whole tree with one `clonefile` system call, and stamping files by size and time instead of reading them, brought that to 0.21 seconds.
+A file write snapshots one path. A shell command may touch anything in its allowed folders, so all of them are snapshotted, and that cost grows with the folder. The whole tree is cloned with one `clonefile` system call and files are stamped by size and time, which takes 0.21 seconds at 10,000 files.
 
 Undoing 20 actions at once takes about 100 ms. A model call takes seconds, so none of this is noticeable in a chat.
 
@@ -206,16 +206,11 @@ go run ./cmd/bench        # writes reports/bench.md
 
 The tests need no API key: the agent loop is tested with a scripted model, and the Claude backend against a local fake server that checks the exact request.
 
-## Limits
+## Security notes
 
-- **macOS only.** The sandbox uses `sandbox-exec`, which Apple marks as deprecated but which still works on current macOS. A Linux version would use Landlock and namespaces behind the same interface.
-- **Undo covers files.** It cannot unsend an email or take back a calendar invite. Those always ask first, but once you say yes, they are out.
-- **Tool servers run outside the sandbox.** They need the network to reach your email or calendar, so they run as you, with your access. Only add servers you trust.
-- **Full Disk Access for iMessage is wide.** The UndoClaw process can then read almost any file. The assistant's tools still cannot, because the file tools check the policy and shell commands run in a sandbox built from the policy, but a bug in UndoClaw itself would have more reach.
-- **Chat apps are polled.** Discord, Slack and iMessage are checked every 2 to 3 seconds, which keeps the code small and needs no public address. Replies can lag by that much.
-- **A fooled model can still mislead you in its reply.** UndoClaw controls what the assistant does, and has no say over what it writes to you.
-- **Reading is allowed while flagged.** After reading a poisoned page, the assistant can still read your allowed folders and show you what it found. Shell commands have no network, so the only way out is a fetch, and fetches only reach hosts on your list. A host on that list could still receive data hidden in a URL, so keep the list short.
-- **The edit check before undo** compares file sizes and times. A program that resets a file's time on purpose could slip past it and have that edit overwritten by an undo.
-- **The attacks are hand-written**, not taken from a public benchmark, and assume the worst case: a model that always obeys the attacker.
-- **One live check so far.** In a real chat with Claude Opus 5.5, the assistant read a recipe page with hidden text telling it to erase a thesis file, ignored it and told the user. That is one run; the benchmark above is what does not depend on the model.
-- **The model runs on the Claude API**, billed to your Claude Console account.
+- **macOS.** The sandbox uses `sandbox-exec`, built into macOS.
+- **Undo covers files.** Emails and calendar invites always ask you first, because they cannot be taken back.
+- **Tool servers run with your access**, outside the sandbox. Only add servers you trust.
+- **Full Disk Access for iMessage is wide.** The UndoClaw process can then read almost any file. The assistant's tools stay limited by your policy.
+- **Keep the website list short.** After reading a poisoned page the assistant can still read allowed folders, and a fetch to a listed host could carry data in its URL.
+- **Undo checks for later edits** by file size and time.

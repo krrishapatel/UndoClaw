@@ -180,3 +180,14 @@ func TestCostIsShownAndTotalled(t *testing.T) {
 	h.send("/cost")
 	h.expect(t, "Today: about 1.4¢")
 }
+
+func TestOnlyTheFinalAnswerIsSent(t *testing.T) {
+	first := use("t1", "write_file", map[string]any{"path": "~/notes/ideas.md", "content": "1. x"})
+	first.Message.Blocks = append([]agent.Block{{Type: "text", Text: "I'll create ideas.md."}}, first.Message.Blocks...)
+	h := newHarness(t, first, say("I made ideas.md."))
+	h.send("make ideas.md")
+	got := h.expect(t, "I made ideas.md.")
+	if strings.Contains(got, "I'll create") {
+		t.Fatalf("the note before the tool call was sent too: %q", got)
+	}
+}

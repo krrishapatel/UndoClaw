@@ -106,7 +106,7 @@ func (b *Bot) defaults() {
 
 // send posts a reply, split into Telegram's 4096-character limit.
 func (b *Bot) send(ctx context.Context, chat int64, text string) {
-	for _, part := range channel.Split(text, 4000) {
+	for _, part := range channel.Split(channel.Plain(text), 4000) {
 		if err := b.call(ctx, "sendMessage", map[string]any{"chat_id": chat, "text": part}, nil); err != nil {
 			b.Log.Printf("telegram: send failed: %v", err)
 			return
