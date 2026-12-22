@@ -14,6 +14,8 @@ import (
 )
 
 func TestOnlyAllowedUsersReachTheHandler(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	var mu sync.Mutex
 	var sent []string
 	served := false
@@ -34,7 +36,7 @@ func TestOnlyAllowedUsersReachTheHandler(t *testing.T) {
 					{"update_id":2,"message":{"text":"rm -rf ~","from":{"id":666},"chat":{"id":666}}}]}`)
 				return
 			}
-			time.Sleep(50 * time.Millisecond)
+			cancel() // the next poll: the messages above have been handled
 			io.WriteString(w, `{"ok":true,"result":[]}`)
 		case strings.HasSuffix(r.URL.Path, "/sendMessage"):
 			var m map[string]any
@@ -47,8 +49,6 @@ func TestOnlyAllowedUsersReachTheHandler(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancel()
 	var got []string
 	bot := &Bot{Token: "TOKEN", Allowed: map[int64]bool{42: true}, API: srv.URL, Log: log.New(io.Discard, "", 0)}
 	bot.Run(ctx, func(_ context.Context, chat, text string, send func(string)) {

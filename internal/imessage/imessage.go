@@ -55,6 +55,7 @@ type Channel struct {
 	Log     *log.Logger
 	allowed map[string]bool
 	recent  map[string]time.Time // text -> when it was last handled, to drop duplicate copies
+	started func()               // tests: called once Run has noted where history ends
 }
 
 func (c *Channel) Prefix() string { return "imsg" }
@@ -129,6 +130,9 @@ func (c *Channel) Run(ctx context.Context, h channel.Handler) error {
 	last, err := c.maxID(ctx)
 	if err != nil {
 		return err
+	}
+	if c.started != nil {
+		c.started()
 	}
 	for {
 		select {
@@ -243,7 +247,8 @@ WHERE m.ROWID > %d ORDER BY m.ROWID LIMIT 200;`, last)
 }
 
 func (c *Channel) query(ctx context.Context, q string, out any) error {
-	cmd := exec.CommandContext(ctx, "/usr/bin/sqlite3", "-readonly", "-json", c.DB, q)
+	// Wait for Messages if it is writing, instead of failing with "database is locked".
+	cmd := exec.CommandContext(ctx, "/usr/bin/sqlite3", "-readonly", "-json", "-cmd", ".timeout 5000", c.DB, q)
 	b, err := cmd.Output()
 	if err != nil {
 		msg := err.Error()

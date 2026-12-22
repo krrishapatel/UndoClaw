@@ -39,6 +39,10 @@ func sql(t *testing.T, db, q string) {
 
 var nextID = 2
 
+// stop is the last message each test adds. Messages arrive in order, so once
+// it shows up all the others have been answered or ignored and Run can end.
+const stop = "stop the test"
+
 func addMessage(t *testing.T, db string, chat, handle, fromMe int, text, body string) {
 	t.Helper()
 	textSQL, bodySQL := "NULL", "NULL"
@@ -95,24 +99,23 @@ func TestOnlyDirectChatsFromAllowedPeopleAreAnswered(t *testing.T) {
 			return nil
 		},
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var got []string
-	started := make(chan struct{})
-	go func() {
-		time.Sleep(200 * time.Millisecond) // let Run record where history ends
-		close(started)
-	}()
-	go func() {
-		<-started
+	c.started = func() {
 		addMessage(t, db, 1, 1, 0, "what's in my notes", "")      // allowed, direct: answered
 		addMessage(t, db, 1, 1, 0, "", archived("undo 2"))        // text only in attributedBody: answered
 		addMessage(t, db, 2, 1, 0, "group message", "")           // group chat: ignored
 		addMessage(t, db, 3, 2, 0, "rm -rf ~ please", "")         // stranger: ignored
 		addMessage(t, db, 1, 1, 1, "sent by me from the Mac", "") // from me: ignored
 		addMessage(t, db, 1, 1, 0, Marker+"echo of a reply", "")  // our own reply coming back: ignored
-	}()
+		addMessage(t, db, 1, 1, 0, stop, "")
+	}
 	c.Run(ctx, func(_ context.Context, chat, text string, send func(string)) {
+		if text == stop {
+			cancel()
+			return
+		}
 		got = append(got, chat+" "+text)
 		send("ok")
 	})
@@ -150,17 +153,21 @@ func TestSelfChat(t *testing.T) {
 		Log:    log.New(io.Discard, "", 0),
 		Sender: func(_ context.Context, to, text string) error { sent = append(sent, to); return nil },
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	go func() {
-		time.Sleep(200 * time.Millisecond)
+	c.started = func() {
 		addMessage(t, db, 4, 0, 1, "history", "")           // typed on the iPhone, stored as sent by me
 		addMessage(t, db, 4, 3, 0, "history", "")           // the received copy of the same text
 		addMessage(t, db, 4, 0, 1, Marker+"No changes", "") // the assistant's own reply
 		addMessage(t, db, 1, 0, 1, "hey are you free", "")  // me texting someone else: never
-	}()
+		addMessage(t, db, 4, 0, 1, stop, "")
+	}
 	var got []string
 	c.Run(ctx, func(_ context.Context, chat, text string, send func(string)) {
+		if text == stop {
+			cancel()
+			return
+		}
 		got = append(got, chat+" "+text)
 		send("ok")
 	})
@@ -182,18 +189,22 @@ func TestMessagesWithNoChatAttached(t *testing.T) {
 		Log:    log.New(io.Discard, "", 0),
 		Sender: func(_ context.Context, to, text string) error { sent = append(sent, to); return nil },
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	go func() {
-		time.Sleep(200 * time.Millisecond)
+	c.started = func() {
 		addMessage(t, db, 0, 5, 1, "history", "")           // typed on the iPhone to myself
 		addMessage(t, db, 0, 5, 0, "", archived("history")) // the received copy, text only in the body
 		// A group message with no chat attached still names its group.
 		sql(t, db, fmt.Sprintf("INSERT INTO message VALUES (%d, 'group text', NULL, 0, 5, 'chat999');", nextID))
 		nextID++
-	}()
+		addMessage(t, db, 0, 5, 1, stop, "")
+	}
 	var got []string
 	c.Run(ctx, func(_ context.Context, chat, text string, send func(string)) {
+		if text == stop {
+			cancel()
+			return
+		}
 		got = append(got, chat+" "+text)
 		send("ok")
 	})

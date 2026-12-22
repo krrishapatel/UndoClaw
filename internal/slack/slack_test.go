@@ -13,6 +13,8 @@ import (
 )
 
 func TestDirectMessagesFromAllowedMemberOnly(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	var mu sync.Mutex
 	var posted []string
 	served := false
@@ -34,6 +36,7 @@ func TestDirectMessagesFromAllowedMemberOnly(t *testing.T) {
 				return
 			}
 			if served {
+				cancel() // the next poll: the messages below have been handled
 				io.WriteString(w, `{"ok":true,"messages":[]}`)
 				return
 			}
@@ -54,8 +57,6 @@ func TestDirectMessagesFromAllowedMemberOnly(t *testing.T) {
 	}))
 	defer srv.Close()
 	b := &Bot{Token: "xoxb-TOKEN", Allowed: []string{"U1"}, API: srv.URL, Poll: 30 * time.Millisecond, Log: log.New(io.Discard, "", 0)}
-	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
-	defer cancel()
 	var got []string
 	b.Run(ctx, func(_ context.Context, chat, text string, send func(string)) {
 		got = append(got, chat+" "+text)

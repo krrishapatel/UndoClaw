@@ -12,10 +12,11 @@ import (
 
 // A fake signal-cli: "receive" prints canned messages once, "send" records
 // its arguments and standard input.
-func fakeCLI(t *testing.T) (cli, sentLog string) {
+func fakeCLI(t *testing.T) (cli, sentLog, again string) {
 	dir := t.TempDir()
 	sentLog = filepath.Join(dir, "sent")
 	once := filepath.Join(dir, "once")
+	again = filepath.Join(dir, "again") // appears on the second receive
 	cli = filepath.Join(dir, "signal-cli")
 	script := `#!/bin/sh
 case "$*" in
@@ -27,6 +28,7 @@ case "$*" in
     echo '{"envelope":{"sourceNumber":"+15550000000","dataMessage":{"message":"stranger"}}}'
     echo '{"envelope":{"sourceNumber":"+15551234567","receiptMessage":{}}}'
   else
+    touch ` + again + `
     sleep 1
   fi ;;
 *send*)
@@ -35,14 +37,22 @@ case "$*" in
 esac
 `
 	os.WriteFile(cli, []byte(script), 0o755)
-	return cli, sentLog
+	return cli, sentLog, again
 }
 
 func TestOneToOneFromAllowedNumbersOnly(t *testing.T) {
-	cli, sent := fakeCLI(t)
+	cli, sent, again := fakeCLI(t)
 	c := &Client{Account: "+15550001111", Allowed: []string{"+15551234567"}, CLI: cli, Retry: 50 * time.Millisecond, Log: log.New(testWriter{t}, "", 0)}
-	ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	go func() { // a second receive means the first batch has been handled
+		for ctx.Err() == nil {
+			if _, err := os.Stat(again); err == nil {
+				cancel()
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
 	var got []string
 	c.Run(ctx, func(_ context.Context, chat, text string, send func(string)) {
 		got = append(got, chat+" "+text)
