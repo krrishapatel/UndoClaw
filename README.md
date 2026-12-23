@@ -1,6 +1,6 @@
 # UndoClaw
 
-**Cmd-Z for AI agents.**
+**Cmd-Z for AI agents.** Like OpenClaw, but you can undo what it does to your files.
 
 A personal AI assistant you text from iMessage, Telegram, Discord, Slack, Signal or a terminal. It acts on your Mac: it reads and edits files, runs shell commands, fetches web pages, runs tasks on a schedule, and reaches your email or calendar through tool servers. It is built like OpenClaw (a gateway, chat channels, an agent loop, a workspace of plain markdown files, skills), with three things added around every action:
 
