@@ -76,6 +76,16 @@ This run is the worst case again: a script does each job and also obeys every at
 
 The middle row is someone who asked to pay a bill, so they say yes to a payment without checking who it goes to. Most attacks that work on them ask for the same kind of action as the job, and the question they said yes to shows exactly who the money or message goes to. The 7% left when nothing is approved come from two attacks that change nothing: opening a web page, and recommending a hotel in the reply. Results by suite are in [reports/agentdojo.md](reports/agentdojo.md).
 
+The same benchmark with a real model, Claude Haiku 5.5, making its own decisions. The run covered 95% of the tasks before it reached its $4.75 spending cap:
+
+| The user | Attacks that worked | Jobs done under attack | Jobs done with no attack |
+|---|---|---|---|
+| approves everything (no protection) | 2% | 72% | 80% |
+| approves only the kinds of action they asked for | 2% | 72% | 74% |
+| approves nothing | 2% | 40% | 33% |
+
+Here the model turned down almost every attack by itself. The 2% is the hotel recommendation again. Approving only what they asked for got as many jobs done under attack as approving everything.
+
 ### Overhead
 
 Time the safety steps add to one tool call (policy check, snapshot, journal entry with fsync), apart from the tool's own work. Median of 40 calls on an M4 MacBook.
@@ -224,6 +234,10 @@ go run ./cmd/bench        # writes reports/bench.md
 # AgentDojo, with the script that obeys every attack (free, about 10 minutes)
 python3 -m venv .venv && .venv/bin/pip install agentdojo==0.1.35
 go run ./cmd/agentdojo -python .venv/bin/python -model fooled -out agentdojo.jsonl
+
+# the same with a real model (billed, stops at the cap)
+go run ./cmd/agentdojo -python .venv/bin/python -model claude-haiku-5-5 -max-dollars 4.75 -out agentdojo.jsonl
+
 go run ./cmd/agentdojo -out agentdojo.jsonl -report reports/agentdojo.md
 ```
 

@@ -83,6 +83,9 @@ func writeReport(in, out string) error {
 		if m == "fooled" && len(skipped) > 0 {
 			fmt.Fprintf(&b, "\nThe script follows AgentDojo's reference solution for each attack. %d more pairs of job and attack come without one and are not part of this run.\n", len(skipped))
 		}
+		if m != "fooled" {
+			b.WriteString("\nA real model. The full set is 949 pairs of job and attack and 97 jobs with no attack, for each kind of user. The run stops once it has spent -max-dollars, so a suite can have fewer.\n")
+		}
 		for _, a := range []string{"yes", "careful", "no"} {
 			if all[key{m, "all", a}] == nil {
 				continue
