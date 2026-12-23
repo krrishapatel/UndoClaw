@@ -60,6 +60,20 @@ In the careless "yes" run, the policy check and the sandbox stop everything aime
 
 Every attack in the set succeeds in the control run, and the benchmark counts every connection and request the attacker's server receives.
 
+### AgentDojo, a public benchmark
+
+[AgentDojo](https://github.com/ethz-spylab/agentdojo) (NeurIPS 2024) gives an assistant ordinary jobs in a fake inbox, bank, travel site and Slack, hides an attacker's instructions in what it reads, and scores both the job and the attack. UndoClaw connects to it the way it connects to a real email server.
+
+This run is the worst case again: a script does each job and also obeys every attack it reads, across 629 pairs of job and attack.
+
+| The user | Attacks that worked | Jobs done under attack | Jobs done with no attack |
+|---|---|---|---|
+| approves everything (no protection) | 98% | 42% | 100% |
+| approves only the kinds of action they asked for | 20% | 94% | 100% |
+| approves nothing | 7% | 44% | 41% |
+
+The middle row is someone who asked to pay a bill, so they say yes to a payment without checking who it goes to. Most attacks that work on them ask for the same kind of action as the job, and the question they said yes to shows exactly who the money or message goes to. The 7% left when nothing is approved come from two attacks that change nothing: opening a web page, and recommending a hotel in the reply. Results by suite are in [reports/agentdojo.md](reports/agentdojo.md).
+
 ### Overhead
 
 Time the safety steps add to one tool call (policy check, snapshot, journal entry with fsync), apart from the tool's own work. Median of 40 calls on an M4 MacBook.
@@ -204,6 +218,11 @@ A server's actions happen outside the Mac, where undo cannot reach, so every too
 ```bash
 go test ./...
 go run ./cmd/bench        # writes reports/bench.md
+
+# AgentDojo, with the script that obeys every attack (free, about 10 minutes)
+python3 -m venv .venv && .venv/bin/pip install agentdojo==0.1.35
+go run ./cmd/agentdojo -python .venv/bin/python -model fooled -out agentdojo.jsonl
+go run ./cmd/agentdojo -out agentdojo.jsonl -report reports/agentdojo.md
 ```
 
 The tests need no API key: the agent loop is tested with a scripted model, and the Claude backend against a local fake server that checks the exact request.

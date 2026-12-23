@@ -2,3 +2,5 @@
 /dist
 *.test
 coverage.out
+/.venv
+/agentdojo.jsonl
