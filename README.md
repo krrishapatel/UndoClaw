@@ -10,6 +10,8 @@ Written in Go. Talks to Claude through the Anthropic Go SDK.
 
 ## What it looks like
 
+<img src="docs/chat.png" width="800" alt="Example chat: UndoClaw asks before acting on text from outside, and undo 2 rolls back two actions">
+
 An example chat (the assistant's own wording will vary):
 
 ```
