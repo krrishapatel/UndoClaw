@@ -1,6 +1,7 @@
 package cost
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -30,6 +31,18 @@ func TestLedgerSummary(t *testing.T) {
 	}
 	s, err := l.Summary(time.Now())
 	if err != nil || !strings.Contains(s, "Today: about 18.0¢") || !strings.Contains(s, "3 replies") {
+		t.Fatalf("%v\n%s", err, s)
+	}
+}
+
+func TestLedgerKeepsTurnsAfterAHalfWrittenLine(t *testing.T) {
+	l := &Ledger{Path: filepath.Join(t.TempDir(), "usage.jsonl")}
+	u := agent.Usage{Model: "claude-opus-5-5", Input: 10_000, Output: 1_000}
+	l.Add("cli", u)
+	b, _ := os.ReadFile(l.Path)
+	os.WriteFile(l.Path, append(b, b[:len(b)/2]...), 0o600)
+	l.Add("cli", u)
+	if s, err := l.Summary(time.Now()); err != nil || !strings.Contains(s, "2 replies") {
 		t.Fatalf("%v\n%s", err, s)
 	}
 }

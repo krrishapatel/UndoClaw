@@ -123,7 +123,7 @@ Every tool first returns a plan (which paths it will change, whether it reaches 
 
 | Part | Where | What it does |
 |---|---|---|
-| journal | `internal/journal` | append-only log of actions, one JSON line each, fsync on every write |
+| journal | `internal/journal` | append-only log of actions, one JSON line each, fsync on every write; a line cut short by a crash is reported and the rest still undoes |
 | snapshots | `internal/snapshot` | clones paths before they change, and puts them back |
 | undo | `internal/undo` | reverses actions newest first, all or nothing |
 | policy | `internal/policy` | reads `policy.json`; resolves symlinks before judging a path |

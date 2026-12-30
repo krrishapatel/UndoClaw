@@ -14,7 +14,7 @@ import (
 // Result describes what one undo call did.
 type Result struct {
 	Undone  []journal.Entry // actions reversed, newest first
-	Skipped []journal.Entry // newer actions that could not be reversed (external effects)
+	Skipped []journal.Entry // newer actions that could not be reversed (external effects, or a damaged record)
 }
 
 // ConflictError means a path was changed by something else after the action
@@ -30,7 +30,7 @@ func (e *ConflictError) Error() string {
 }
 
 // Last undoes the n most recent undoable actions. Actions that cannot be
-// undone (they reached outside the disk) are skipped and reported, never
+// undone (they reached outside the disk, or their record is damaged) are skipped and reported, never
 // silently counted.
 //
 // An undo of 3 either reverses all 3 or none: if any of them conflicts with
@@ -47,7 +47,7 @@ func Last(j *journal.Journal, store snapshot.Store, n int, force bool) (Result, 
 		switch {
 		case a.Undoable():
 			chosen = append(chosen, a)
-		case a.Status == journal.Done && a.External:
+		case a.Status == journal.Done && a.External, a.Status == journal.Damaged:
 			res.Skipped = append(res.Skipped, a)
 		}
 	}

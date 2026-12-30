@@ -4,15 +4,12 @@
 package journal
 
 import (
-	"bufio"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	"sync"
 	"time"
 
+	"github.com/krrishapatel/UndoClaw/internal/jsonl"
 	"github.com/krrishapatel/UndoClaw/internal/snapshot"
 )
 
@@ -21,6 +18,9 @@ const (
 	Done   = "done"   // ran and changed (or may have changed) the paths
 	Failed = "failed" // the tool returned an error; paths were restored
 	Undone = "undone" // a later undo put the paths back
+	// Damaged marks a line that could not be read. What it did is unknown,
+	// so it is shown and never undone.
+	Damaged = "damaged"
 )
 
 // Entry is one line of the journal.
@@ -83,37 +83,22 @@ func (j *Journal) Append(entries ...Entry) error {
 		}
 		lines = append(append(lines, line...), '\n')
 	}
-	f, err := os.OpenFile(j.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	if _, err := f.Write(lines); err != nil {
-		return err
-	}
-	return f.Sync()
+	return jsonl.Append(j.path, lines)
 }
 
-// Read returns every line in order.
+// Read returns every line in order. A line that cannot be read comes back
+// as an entry with status Damaged, in its place, so the rest of the history
+// still works and nobody has to guess that something is missing.
 func (j *Journal) Read() ([]Entry, error) {
-	f, err := os.Open(j.path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	} else if err != nil {
-		return nil, err
-	}
-	defer f.Close()
 	var out []Entry
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 1<<24)
-	for sc.Scan() {
+	err := jsonl.Each(j.path, func(line []byte) {
 		var e Entry
-		if err := json.Unmarshal(sc.Bytes(), &e); err != nil {
-			return nil, fmt.Errorf("journal line %d: %w", len(out)+1, err)
+		if json.Unmarshal(line, &e) != nil || e.ID == "" {
+			e = Entry{Status: Damaged, Summary: "a damaged history record"}
 		}
 		out = append(out, e)
-	}
-	return out, sc.Err()
+	})
+	return out, err
 }
 
 // Actions folds the log into the current state of each action: an action

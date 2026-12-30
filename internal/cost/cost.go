@@ -3,15 +3,14 @@
 package cost
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/krrishapatel/UndoClaw/internal/agent"
+	"github.com/krrishapatel/UndoClaw/internal/jsonl"
 )
 
 // Price is dollars per million tokens.
@@ -85,35 +84,18 @@ func (l *Ledger) Add(chat string, u agent.Usage) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	b, _ := json.Marshal(record{Time: time.Now(), Chat: chat, Usage: u})
-	f, err := os.OpenFile(l.Path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(append(b, '\n'))
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	return err
+	return jsonl.Append(l.Path, append(b, '\n'))
 }
 
 // Summary totals today, the last 30 days and everything.
 func (l *Ledger) Summary(now time.Time) (string, error) {
-	f, err := os.Open(l.Path)
-	if os.IsNotExist(err) {
-		return "No usage recorded yet.", nil
-	} else if err != nil {
-		return "", err
-	}
-	defer f.Close()
 	var today, month, all float64
 	var turns int
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 1<<20)
 	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	for sc.Scan() {
+	err := jsonl.Each(l.Path, func(line []byte) {
 		var r record
-		if json.Unmarshal(sc.Bytes(), &r) != nil {
-			continue
+		if json.Unmarshal(line, &r) != nil {
+			return
 		}
 		d, _ := Dollars(r.Usage)
 		all += d
@@ -124,11 +106,17 @@ func (l *Ledger) Summary(now time.Time) (string, error) {
 		if r.Time.After(now.AddDate(0, 0, -30)) {
 			month += d
 		}
+	})
+	if err != nil {
+		return "", err
+	}
+	if turns == 0 {
+		return "No usage recorded yet.", nil
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Today: about %s\nLast 30 days: about %s\nAll time: about %s over %d %s\n", Money(today), Money(month), Money(all), turns, plural(turns))
 	b.WriteString("Estimates from list prices; your Claude Console shows the exact bill.")
-	return b.String(), sc.Err()
+	return b.String(), nil
 }
 
 func plural(n int) string {

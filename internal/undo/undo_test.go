@@ -278,3 +278,73 @@ func TestConflictPartwayChangesNothing(t *testing.T) {
 		}
 	}
 }
+
+// damage rewrites the journal file with fn.
+func (e *env) damage(fn func([]byte) []byte) {
+	e.t.Helper()
+	p := filepath.Join(filepath.Dir(e.root), "journal.jsonl")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, fn(b), 0o600); err != nil {
+		e.t.Fatal(err)
+	}
+	if e.j, err = journal.Open(p); err != nil {
+		e.t.Fatalf("damaged journal does not open: %v", err)
+	}
+}
+
+// A crash can cut the last line short at any byte. Everything before it, and
+// everything done after it, must still undo.
+func TestHalfWrittenLastLineAtEveryLength(t *testing.T) {
+	probe := newEnv(t)
+	probe.write("b.txt", "1")
+	raw, _ := os.ReadFile(filepath.Join(filepath.Dir(probe.root), "journal.jsonl"))
+	for cut := 1; cut < len(raw); cut += 1 + len(raw)/40 {
+		e := newEnv(t)
+		e.write("a.txt", "1")
+		e.write("b.txt", "1")
+		e.damage(func(b []byte) []byte { return b[:len(b)-cut] })
+		e.write("c.txt", "1")
+		res, err := Last(e.j, e.store, 2, false)
+		if err != nil {
+			t.Fatalf("cut %d: %v", cut, err)
+		}
+		if len(res.Undone) != 2 {
+			t.Fatalf("cut %d: undid %d", cut, len(res.Undone))
+		}
+		for _, n := range []string{"c.txt", "a.txt"} {
+			_, err := os.Stat(e.path(n))
+			// Losing only the newline loses nothing, so b.txt counts as the second undo.
+			if gone := os.IsNotExist(err); gone != (n == "c.txt" || cut > 1) {
+				t.Fatalf("cut %d: %s gone=%v", cut, n, gone)
+			}
+		}
+		if want := cut > 1; (len(res.Skipped) == 1) != want {
+			t.Fatalf("cut %d: reported %d damaged records", cut, len(res.Skipped))
+		}
+	}
+}
+
+// Losing the record of an undo must not lead to a second undo that throws
+// away newer work.
+func TestDamagedUndoRecordDoesNotOverwriteNewerWork(t *testing.T) {
+	e := newEnv(t)
+	e.write("a.txt", "1")
+	e.write("a.txt", "2")
+	if _, err := Last(e.j, e.store, 1, false); err != nil {
+		t.Fatal(err)
+	}
+	e.damage(func(b []byte) []byte { return b[:len(b)-20] })
+	if err := os.WriteFile(e.path("a.txt"), []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var conflict *ConflictError
+	if _, err := Last(e.j, e.store, 1, false); !errors.As(err, &conflict) {
+		t.Fatalf("want a conflict, got %v", err)
+	}
+	if b, _ := os.ReadFile(e.path("a.txt")); string(b) != "mine" {
+		t.Fatalf("newer work lost: %q", b)
+	}
+}

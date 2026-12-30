@@ -191,3 +191,28 @@ func TestOnlyTheFinalAnswerIsSent(t *testing.T) {
 		t.Fatalf("the note before the tool call was sent too: %q", got)
 	}
 }
+
+func TestDamagedHistoryStillShowsAndUndoes(t *testing.T) {
+	h := newHarness(t,
+		use("t1", "write_file", map[string]any{"path": "~/notes/todo.md", "content": "buy milk"}),
+		say("Added it."),
+	)
+	h.send("add buy milk to ~/notes/todo.md")
+	h.expect(t, "Added it.")
+	f, err := os.OpenFile(filepath.Join(h.home, ".undoclaw/journal.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(`{"id":"half`)
+	f.Close()
+	h.send("history")
+	got := h.expect(t, "damaged")
+	if !strings.Contains(got, "write ") {
+		t.Fatalf("readable record missing: %s", got)
+	}
+	h.send("undo")
+	got = h.expect(t, "Undid: write")
+	if !strings.Contains(got, "record is damaged") {
+		t.Fatalf("damaged record not mentioned: %s", got)
+	}
+}

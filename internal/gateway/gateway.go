@@ -243,6 +243,10 @@ func (g *Gateway) undo(n int, force bool) string {
 		fmt.Fprintf(&b, "Undid: %s\n", a.Summary)
 	}
 	for _, a := range res.Skipped {
+		if a.Status == journal.Damaged {
+			b.WriteString("Can't undo one change: its history record is damaged.\n")
+			continue
+		}
 		fmt.Fprintf(&b, "Can't undo (it reached outside this computer): %s\n", a.Summary)
 	}
 	return strings.TrimSpace(b.String())
@@ -262,6 +266,10 @@ func (g *Gateway) history(n int) string {
 	var b strings.Builder
 	for i := len(acts) - 1; i >= 0; i-- {
 		a := acts[i]
+		if a.Status == journal.Damaged {
+			b.WriteString("(a record here is damaged and can't be read)\n")
+			continue
+		}
 		mark := ""
 		switch {
 		case a.Status == journal.Undone:
