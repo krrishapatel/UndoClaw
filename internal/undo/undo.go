@@ -118,12 +118,14 @@ func apply(j *journal.Journal, store snapshot.Store, chosen []journal.Entry, for
 			return rollback(safety, fmt.Errorf("undo %s: %w", a.ID, err))
 		}
 	}
-	for _, a := range chosen {
-		if err := j.Append(journal.Entry{ID: j.NewID(), Tool: "undo", Summary: "undo " + a.Summary, Status: journal.Done, Undoes: a.ID}); err != nil {
-			return err
-		}
-		res.Undone = append(res.Undone, a)
+	records := make([]journal.Entry, len(chosen))
+	for i, a := range chosen {
+		records[i] = journal.Entry{ID: j.NewID(), Tool: "undo", Summary: "undo " + a.Summary, Status: journal.Done, Undoes: a.ID}
 	}
+	if err := j.Append(records...); err != nil {
+		return err
+	}
+	res.Undone = append(res.Undone, chosen...)
 	return nil
 }
 

@@ -71,4 +71,4 @@ Time the safety steps add to one tool call (policy check, snapshot, journal entr
 | 10000 | 5.0 ms | 208.7 ms | 229.2 ms | 5.4 ms |
 
 Starting a command inside the sandbox (profile built, `sandbox-exec`, `/bin/sh -c true`) takes 17.8 ms on its own.
-Undoing 20 file writes at once takes 96.5 ms.
+Undoing 20 file writes at once takes 17.0 ms.

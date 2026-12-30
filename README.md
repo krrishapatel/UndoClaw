@@ -98,7 +98,7 @@ Time the safety steps add to one tool call (policy check, snapshot, journal entr
 
 A file write snapshots one path. A shell command may touch anything in its allowed folders, so all of them are snapshotted, and that cost grows with the folder. The whole tree is cloned with one `clonefile` system call and files are stamped by size and time, which takes 0.21 seconds at 10,000 files.
 
-Undoing 20 actions at once takes about 100 ms. A model call takes seconds, so none of this is noticeable in a chat.
+Undoing 20 actions at once takes about 17 ms. A model call takes seconds, so none of this is noticeable in a chat.
 
 ### Undo correctness
 

@@ -66,24 +66,29 @@ func (j *Journal) NewID() string {
 	return fmt.Sprintf("%s-%04d", time.Now().UTC().Format("20060102T150405"), j.seq)
 }
 
-// Append writes one entry and syncs it to disk before returning, so a crash
-// right after an action cannot lose the record of it.
-func (j *Journal) Append(e Entry) error {
+// Append writes entries, in order, and syncs them to disk before returning,
+// so a crash right after an action cannot lose the record of it. Several
+// entries share one write and one sync.
+func (j *Journal) Append(entries ...Entry) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if e.Time.IsZero() {
-		e.Time = time.Now().UTC()
-	}
-	line, err := json.Marshal(e)
-	if err != nil {
-		return err
+	var lines []byte
+	for _, e := range entries {
+		if e.Time.IsZero() {
+			e.Time = time.Now().UTC()
+		}
+		line, err := json.Marshal(e)
+		if err != nil {
+			return err
+		}
+		lines = append(append(lines, line...), '\n')
 	}
 	f, err := os.OpenFile(j.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	if _, err := f.Write(append(line, '\n')); err != nil {
+	if _, err := f.Write(lines); err != nil {
 		return err
 	}
 	return f.Sync()
