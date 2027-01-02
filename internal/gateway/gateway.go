@@ -41,11 +41,24 @@ type Gateway struct {
 	sessions map[string]*chat
 }
 
+// chat is one conversation. send, busy and pending are shared between
+// Handle and the turn running in the background, so they are read and
+// written only with Gateway.mu held. session is used by one turn at a time:
+// busy is set, under the same lock, before a turn starts, and /new resets
+// the session only while holding the lock and seeing no turn.
 type chat struct {
 	session *agent.Session
 	send    Send
 	busy    bool
 	pending chan bool // set while a tool call waits for yes/no
+}
+
+// say sends text to the chat, through the Send of its latest message.
+func (g *Gateway) say(c *chat, text string) {
+	g.mu.Lock()
+	send := c.send
+	g.mu.Unlock()
+	send(text)
 }
 
 // New builds a gateway and installs its approval function on the executor.
@@ -68,7 +81,6 @@ func (g *Gateway) Handle(ctx context.Context, id, text string, send Send) {
 	}
 	c.send = send
 	pending := c.pending
-	busy := c.busy
 	g.mu.Unlock()
 
 	text = strings.TrimSpace(text)
@@ -87,13 +99,16 @@ func (g *Gateway) Handle(ctx context.Context, id, text string, send Send) {
 		send(reply)
 		return
 	}
+	// Check and set busy in one step, so two messages arriving together
+	// cannot both start a turn.
+	g.mu.Lock()
+	busy := c.busy
+	c.busy = true
+	g.mu.Unlock()
 	if busy {
 		send("Still working on the last message.")
 		return
 	}
-	g.mu.Lock()
-	c.busy = true
-	g.mu.Unlock()
 	go func() {
 		defer func() {
 			g.mu.Lock()
@@ -122,7 +137,7 @@ func (g *Gateway) turn(ctx context.Context, c *chat, text string) {
 		Usage:    func(u agent.Usage) { used = used.Add(u) },
 		ToolCall: func(name, summary string) {},
 		Tainted: func(source string) {
-			c.send(fmt.Sprintf("(Read text from outside your workspace: %s. Changes now need your yes until you send /new.)", source))
+			g.say(c, fmt.Sprintf("(Read text from outside your workspace: %s. Changes now need your yes until you send /new.)", source))
 		},
 	}
 	answer, err := g.Agent.Turn(ctx, c.session, text, ev)
@@ -133,10 +148,10 @@ func (g *Gateway) turn(ctx context.Context, c *chat, text string) {
 		}
 	}
 	if strings.TrimSpace(answer) != "" {
-		c.send(answer)
+		g.say(c, answer)
 	}
 	if err != nil {
-		c.send("Error: " + err.Error())
+		g.say(c, "Error: "+err.Error())
 	}
 }
 
@@ -156,12 +171,12 @@ func (g *Gateway) approve(ctx context.Context, tool string, call *tools.Call, re
 		c.pending = nil
 		g.mu.Unlock()
 	}()
-	c.send(fmt.Sprintf("Approve? %s\nWhy I'm asking: %s.\nReply yes or no.", call.Summary, reason))
+	g.say(c, fmt.Sprintf("Approve? %s\nWhy I'm asking: %s.\nReply yes or no.", call.Summary, reason))
 	select {
 	case ok := <-ch:
 		return ok, nil
 	case <-time.After(10 * time.Minute):
-		c.send("No answer in 10 minutes; skipped it.")
+		g.say(c, "No answer in 10 minutes; skipped it.")
 		return false, nil
 	case <-ctx.Done():
 		return false, ctx.Err()
@@ -200,10 +215,10 @@ func (g *Gateway) command(id string, c *chat, text string) (string, bool) {
 		// The running turn holds the conversation until it ends, and
 		// clearing the untrusted-text flag under it would be unsafe, so
 		// /new waits for the turn instead of blocking.
+		// Reset while holding the lock, so no turn can start halfway.
 		g.mu.Lock()
-		busy := c.busy
-		g.mu.Unlock()
-		if busy {
+		defer g.mu.Unlock()
+		if c.busy {
 			return "Still working on the last message. Send /new again when it's done.", true
 		}
 		c.session.Reset()
