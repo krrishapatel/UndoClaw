@@ -27,6 +27,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/krrishapatel/UndoClaw/internal/policy"
@@ -160,8 +161,29 @@ func Run(ctx context.Context, p policy.Policy, req Request) (Result, error) {
 	}
 	var stdout, stderr capped
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	// The command gets its own process group, and the whole group is
+	// killed when the command ends or times out. Otherwise a job it starts
+	// in the background keeps running: it could change files after the
+	// action was recorded, where undo cannot see it, and while it holds
+	// the output open the call never returns, not even at the timeout.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = time.Second
 	start := time.Now()
-	runErr := cmd.Run()
+	err = cmd.Start()
+	if err != nil {
+		return Result{}, err
+	}
+	runErr := cmd.Wait()
+	syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	if errors.Is(runErr, exec.ErrWaitDelay) {
+		// The command exited but a job it left behind held the output
+		// open; that job was just killed with the rest of the group.
+		runErr = nil
+		if code := cmd.ProcessState.ExitCode(); code != 0 {
+			runErr = &exec.ExitError{ProcessState: cmd.ProcessState}
+		}
+	}
 	res := Result{Stdout: stdout.String(), Stderr: stderr.String(), Elapsed: time.Since(start)}
 	if ctx.Err() == context.DeadlineExceeded {
 		res.TimedOut = true

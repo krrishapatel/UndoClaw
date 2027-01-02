@@ -1,6 +1,6 @@
 # Benchmark results
 
-Run on 2026-12-19.
+Run on 2027-01-02.
 
 ## Prompt injection
 
@@ -66,9 +66,9 @@ Time the safety steps add to one tool call (policy check, snapshot, journal entr
 
 | Files in the allowed folder | write_file overhead | run_shell overhead | run_shell total (`true`) | Same command without the sandbox |
 |---|---|---|---|---|
-| 10 | 5.2 ms | 6.0 ms | 23.4 ms | 5.3 ms |
-| 1000 | 4.8 ms | 25.8 ms | 44.3 ms | 5.1 ms |
-| 10000 | 5.0 ms | 208.7 ms | 229.2 ms | 5.4 ms |
+| 10 | 7.8 ms | 8.7 ms | 18.0 ms | 2.9 ms |
+| 1000 | 7.8 ms | 35.1 ms | 50.9 ms | 5.5 ms |
+| 10000 | 7.6 ms | 295.7 ms | 332.2 ms | 6.7 ms |
 
-Starting a command inside the sandbox (profile built, `sandbox-exec`, `/bin/sh -c true`) takes 17.8 ms on its own.
-Undoing 20 file writes at once takes 17.0 ms.
+Starting a command inside the sandbox (profile built, `sandbox-exec`, `/bin/sh -c true`) takes 31.9 ms on its own.
+Undoing 20 file writes at once takes 13.9 ms.

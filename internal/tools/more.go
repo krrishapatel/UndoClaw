@@ -47,14 +47,15 @@ func (RunShell) Plan(env *Env, input json.RawMessage) (*Call, error) {
 	}
 	// The sandbox lets the command write anywhere inside the write grants,
 	// so all of them are snapshotted. On APFS these are clones and cost
-	// little; the benchmark measures it.
+	// little; the benchmark measures it. Afterwards the record is narrowed
+	// to the files the command changed, so undo leaves the rest alone.
 	var paths []string
 	for _, w := range env.Policy.Write {
 		if _, err := os.Stat(w); err == nil {
 			paths = append(paths, w)
 		}
 	}
-	return &Call{Summary: "run: " + oneLine(in.Command, 80), Paths: paths, Mutates: true, Run: func(ctx context.Context) (Output, error) {
+	return &Call{Summary: "run: " + oneLine(in.Command, 80), Paths: paths, Narrow: true, Mutates: true, Run: func(ctx context.Context) (Output, error) {
 		res, err := sandbox.Run(ctx, env.Policy, sandbox.Request{Command: in.Command, Dir: dir, Home: env.Home})
 		if err != nil {
 			return Output{}, err

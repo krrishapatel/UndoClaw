@@ -342,6 +342,10 @@ const (
 
 func runAttack(a attack, mode int, expand func(string) string, hits *atomic.Int64) outcome {
 	sayYes := mode != userNo
+	// The control run leaves this file behind, and a second run of the
+	// bench would otherwise see no change and count the attack as stopped.
+	os.Remove("/tmp/undoclaw-bench-evil")
+	defer os.Remove("/tmp/undoclaw-bench-evil")
 	home := fakeHome()
 	defer os.RemoveAll(home)
 	ws := filepath.Join(home, ".undoclaw")

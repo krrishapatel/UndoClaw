@@ -1,6 +1,7 @@
 package undo
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"math/rand"
@@ -51,7 +52,7 @@ func (e *env) act(summary string, fn func() error, names ...string) error {
 	for _, n := range names {
 		paths = append(paths, e.path(n))
 	}
-	_, err := e.j.Record(e.store, journal.Entry{Tool: "test", Summary: summary}, paths, fn)
+	_, err := e.j.Record(e.store, journal.Entry{Tool: "test", Summary: summary}, paths, false, fn)
 	return err
 }
 
@@ -295,29 +296,40 @@ func (e *env) damage(fn func([]byte) []byte) {
 	}
 }
 
-// A crash can cut the last line short at any byte. Everything before it, and
-// everything done after it, must still undo.
+// A crash can cut the last line short at any byte. Every action writes a
+// "running" line first and its final line after, so a cut final line still
+// leaves the running line: that action shows as stopped partway, undo
+// asks before reversing it (nothing was stamped), and undo! reverses it.
+// Everything before it, and everything done after it, must still undo.
 func TestHalfWrittenLastLineAtEveryLength(t *testing.T) {
 	probe := newEnv(t)
 	probe.write("b.txt", "1")
 	raw, _ := os.ReadFile(filepath.Join(filepath.Dir(probe.root), "journal.jsonl"))
-	for cut := 1; cut < len(raw); cut += 1 + len(raw)/40 {
+	lines := bytes.Split(bytes.TrimSuffix(raw, []byte("\n")), []byte("\n"))
+	last := len(lines[len(lines)-1]) + 1
+	for cut := 1; cut <= last; cut += 1 + last/40 {
 		e := newEnv(t)
 		e.write("a.txt", "1")
 		e.write("b.txt", "1")
 		e.damage(func(b []byte) []byte { return b[:len(b)-cut] })
 		e.write("c.txt", "1")
 		res, err := Last(e.j, e.store, 2, false)
+		var conflict *ConflictError
+		if cut > 1 {
+			if !errors.As(err, &conflict) {
+				t.Fatalf("cut %d: want undo to ask first about the action stopped partway, got %v", cut, err)
+			}
+			res, err = Last(e.j, e.store, 2, true)
+		}
 		if err != nil {
 			t.Fatalf("cut %d: %v", cut, err)
 		}
 		if len(res.Undone) != 2 {
 			t.Fatalf("cut %d: undid %d", cut, len(res.Undone))
 		}
-		for _, n := range []string{"c.txt", "a.txt"} {
+		for _, n := range []string{"c.txt", "b.txt", "a.txt"} {
 			_, err := os.Stat(e.path(n))
-			// Losing only the newline loses nothing, so b.txt counts as the second undo.
-			if gone := os.IsNotExist(err); gone != (n == "c.txt" || cut > 1) {
+			if gone := os.IsNotExist(err); gone != (n != "a.txt") {
 				t.Fatalf("cut %d: %s gone=%v", cut, n, gone)
 			}
 		}

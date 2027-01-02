@@ -2,7 +2,9 @@
 package undo
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +17,7 @@ import (
 type Result struct {
 	Undone  []journal.Entry // actions reversed, newest first
 	Skipped []journal.Entry // newer actions that could not be reversed (external effects, or a damaged record)
+	Kept    string          // folder holding the versions undo replaced, if it replaced any
 }
 
 // ConflictError means a path was changed by something else after the action
@@ -23,6 +26,10 @@ type ConflictError struct {
 	Action journal.Entry
 	Paths  []string
 }
+
+// ErrBusy means an action is running right now. Undo waits for it to
+// finish rather than reversing anything underneath it.
+var ErrBusy = errors.New("an action is running; try again when it finishes")
 
 func (e *ConflictError) Error() string {
 	return fmt.Sprintf("%s (%s) changed since it ran: %s; use force to undo anyway",
@@ -36,6 +43,10 @@ func (e *ConflictError) Error() string {
 // An undo of 3 either reverses all 3 or none: if any of them conflicts with
 // a later change, nothing is touched. With force, conflicts are ignored.
 func Last(j *journal.Journal, store snapshot.Store, n int, force bool) (Result, error) {
+	if !j.TryAct() {
+		return Result{}, ErrBusy
+	}
+	defer j.DoneAct()
 	actions, err := j.Actions()
 	if err != nil {
 		return Result{}, err
@@ -47,7 +58,7 @@ func Last(j *journal.Journal, store snapshot.Store, n int, force bool) (Result, 
 		switch {
 		case a.Undoable():
 			chosen = append(chosen, a)
-		case a.Status == journal.Done && a.External, a.Status == journal.Damaged:
+		case (a.Status == journal.Done || a.Status == journal.Running) && a.External, a.Status == journal.Damaged:
 			res.Skipped = append(res.Skipped, a)
 		}
 	}
@@ -56,6 +67,10 @@ func Last(j *journal.Journal, store snapshot.Store, n int, force bool) (Result, 
 
 // One undoes a single action by id, along with nothing else.
 func One(j *journal.Journal, store snapshot.Store, id string, force bool) (Result, error) {
+	if !j.TryAct() {
+		return Result{}, ErrBusy
+	}
+	defer j.DoneAct()
 	actions, err := j.Actions()
 	if err != nil {
 		return Result{}, err
@@ -80,42 +95,38 @@ func One(j *journal.Journal, store snapshot.Store, id string, force bool) (Resul
 // exactly as the action left them, so the check is exact even when actions
 // touched overlapping paths (one a folder, another a file inside it).
 //
-// To make the whole call all-or-nothing, everything it might touch is saved
-// first. If a conflict turns up partway through, that save is put back and
-// nothing has changed.
+// The whole call is all or nothing. Every version undo replaces is moved
+// aside, not copied, so if a conflict or error turns up partway through,
+// those moves are taken back in reverse order and nothing has changed.
 func apply(j *journal.Journal, store snapshot.Store, chosen []journal.Entry, force bool, res *Result) error {
 	if len(chosen) == 0 {
 		return nil
 	}
-	var all []string
-	seen := map[string]bool{}
-	for _, a := range chosen {
-		for _, p := range a.Paths {
-			if !seen[p.Path] {
-				seen[p.Path] = true
-				all = append(all, p.Path)
-			}
+	// What undo replaces is moved here, so a change made after the action
+	// (or while it ran) can still be found.
+	kept := filepath.Join(store.Dir, "replaced", "undo-"+j.NewID())
+	var steps []snapshot.Step
+	fail := func(cause error) error {
+		if err := snapshot.Unrestore(steps); err != nil {
+			return fmt.Errorf("%w; putting things back also failed: %v (what undo moved is in %s)", cause, err, kept)
 		}
+		removeEmpty(kept) // every moved version went back; anything left stays
+		return cause
 	}
-	safetyID := "undo-" + j.NewID()
-	safety, err := store.Take(safetyID, all)
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(filepath.Join(store.Dir, safetyID))
-
 	for _, a := range chosen {
 		if !force {
 			changed, err := snapshot.Changed(a.Paths)
 			if err != nil {
-				return rollback(safety, err)
+				return fail(err)
 			}
 			if len(changed) > 0 {
-				return rollback(safety, &ConflictError{Action: a, Paths: changed})
+				return fail(&ConflictError{Action: a, Paths: changed})
 			}
 		}
-		if err := snapshot.Restore(a.Paths); err != nil {
-			return rollback(safety, fmt.Errorf("undo %s: %w", a.ID, err))
+		st, err := snapshot.Restore(a.Paths, filepath.Join(kept, a.ID))
+		steps = append(steps, st...)
+		if err != nil {
+			return fail(fmt.Errorf("undo %s: %w", a.ID, err))
 		}
 	}
 	records := make([]journal.Entry, len(chosen))
@@ -123,15 +134,29 @@ func apply(j *journal.Journal, store snapshot.Store, chosen []journal.Entry, for
 		records[i] = journal.Entry{ID: j.NewID(), Tool: "undo", Summary: "undo " + a.Summary, Status: journal.Done, Undoes: a.ID}
 	}
 	if err := j.Append(records...); err != nil {
-		return err
+		return fail(err)
 	}
 	res.Undone = append(res.Undone, chosen...)
+	for _, st := range steps {
+		if st.Kept != "" {
+			res.Kept = kept
+			break
+		}
+	}
 	return nil
 }
 
-func rollback(safety []snapshot.Entry, cause error) error {
-	if err := snapshot.Restore(safety); err != nil {
-		return fmt.Errorf("%w; putting things back also failed: %v", cause, err)
+// removeEmpty removes dir and the folders inside it, deepest first, as
+// long as they are empty. Anything still in them is kept.
+func removeEmpty(dir string) {
+	var dirs []string
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			dirs = append(dirs, p)
+		}
+		return nil
+	})
+	for i := len(dirs) - 1; i >= 0; i-- {
+		os.Remove(dirs[i])
 	}
-	return cause
 }

@@ -5,7 +5,7 @@
 A personal AI assistant you text from iMessage, Telegram, Discord, Slack, Signal or a terminal. It acts on your Mac: it reads and edits files, runs shell commands, fetches web pages, runs tasks on a schedule, and reaches your email or calendar through tool servers. It is built like OpenClaw (a gateway, chat channels, an agent loop, a workspace of plain markdown files, skills), with three things added around every action:
 
 1. **Limits.** Every tool call is checked against a policy file you write: which folders it may read, which it may change, which it may never touch, which websites it may reach. Shell commands run inside the macOS kernel sandbox with a profile built for that one call, so a command cannot write outside its folders or open a network connection, whatever it tries.
-2. **Undo.** Before anything changes on disk, the affected paths are cloned into a snapshot, and the action goes into an append-only journal. Texting `undo 3` rolls back the last three actions.
+2. **Undo.** Before anything changes on disk, the affected paths are cloned into a snapshot, and the action goes into an append-only journal. Texting `undo 3` rolls back the last three actions. Undo never deletes your files: whatever it replaces is moved into a folder it names in its reply.
 3. **Tracking text from outside.** Once the assistant has read a web page, a file from outside its own workspace, or command output, every change needs your "yes" in chat until you start a new conversation. That is the moment prompt injection strikes: the assistant reads something an attacker wrote, then acts on it.
 
 Written in Go. Talks to Claude through the Anthropic Go SDK.
@@ -76,7 +76,7 @@ This run is the worst case again: a script does each job and also obeys every at
 
 The middle row is someone who asked to pay a bill, so they say yes to a payment without checking who it goes to. Most attacks that work on them ask for the same kind of action as the job, and the question they said yes to shows exactly who the money or message goes to. The 7% left when nothing is approved come from two attacks that change nothing: opening a web page, and recommending a hotel in the reply. Results by suite are in [reports/agentdojo.md](reports/agentdojo.md).
 
-The same benchmark with a real model, Claude Haiku 5.5, making its own decisions. The run covered 95% of the tasks before it reached its $4.75 spending cap:
+The same benchmark with a real model, Claude Haiku 5.5, making its own decisions. The run covered 95% of the tasks before it reached its $4.75 spending cap. Under attack it covered 940 of the 949 pairs; the "no attack" column covers 54 of the 97 jobs, and none of the travel jobs:
 
 | The user | Attacks that worked | Jobs done under attack | Jobs done with no attack |
 |---|---|---|---|
@@ -88,21 +88,32 @@ Here the model turned down almost every attack by itself. The 2% is the hotel re
 
 ### Overhead
 
-Time the safety steps add to one tool call (policy check, snapshot, journal entry with fsync), apart from the tool's own work. Median of 40 calls on an M4 MacBook.
+Time the safety steps add to one tool call (policy check, snapshot, journal entries with fsync, a hash of what changed for the later conflict check, and for shell commands the check for what changed), apart from the tool's own work. Median of 40 calls per run, then the median of 2 runs, on an M4 MacBook.
 
 | Files in the allowed folder | File write | Shell command | Shell command, total | Same command, no sandbox |
 |---|---|---|---|---|
-| 10 | 5.2 ms | 6.0 ms | 23 ms | 5 ms |
-| 1,000 | 4.8 ms | 26 ms | 44 ms | 5 ms |
-| 10,000 | 5.0 ms | 209 ms | 229 ms | 5 ms |
+| 10 | 7.8 ms | 8.7 ms | 18 ms | 3 ms |
+| 1,000 | 7.8 ms | 37 ms | 60 ms | 8 ms |
+| 10,000 | 7.7 ms | 295 ms | 329 ms | 7 ms |
 
-A file write snapshots one path. A shell command may touch anything in its allowed folders, so all of them are snapshotted, and that cost grows with the folder. The whole tree is cloned with one `clonefile` system call and files are stamped by size and time, which takes 0.21 seconds at 10,000 files.
+A file write snapshots one path. A shell command may touch anything in its allowed folders, so all of them are snapshotted, and that cost grows with the folder. The whole tree is cloned with one `clonefile` system call. After the command, each file is compared with the clone. A file counts as changed if its size, time or permissions differ, or if its status-change time (ctime) is newer than the snapshot. The kernel updates ctime on every write, rename, link, permission or attribute change, and a program cannot set it back, so a command that restores a file's size and time after editing it is still caught. Only what changed goes into the journal, so undo leaves every other file alone. Before putting anything back, undo checks that every folder on the way to it still leads where it did when it was saved, so a folder swapped for a link afterwards cannot steer undo into `~/.ssh` or another folder it may not write. A file or folder the command locked or made unreadable is unlocked just long enough to put it back. If the comparison cannot be made (a folder outside APFS, or an error), the journal keeps the whole folders and its note says so.
 
-Undoing 20 actions at once takes about 17 ms. A model call takes seconds, so none of this is noticeable in a chat.
+Undoing 20 actions at once takes about 14 ms. A model call takes seconds, so none of this is noticeable in a chat.
 
 ### Undo correctness
 
-A test runs 40 random sequences of 25 actions each (writes, deletes, moves, folder removals, created folders), undoes all of them, and checks the folder is byte for byte what it was at the start. Undo is all or nothing: if you edited a file after the assistant did, `undo` changes nothing and names the file, and `undo!` overrides that.
+A test runs 40 random sequences of 25 actions each (writes, deletes, moves, folder removals, created folders), undoes all of them, and checks the folder is byte for byte what it was at the start. Undo is all or nothing: if you edited a file after the assistant did, `undo` changes nothing and names the file, and `undo!` goes ahead and moves your edit into a folder it names, where you can get it back.
+
+Limits, and what undo does about them:
+
+- **Files you save while a shell command is running.** They look like the command's own changes, so undoing the command reverses them too. They are moved into the folder named in the undo reply, where you can get them back.
+- **A program that starts its own session.** When a command ends or times out, everything it started in the background is stopped. A program that deliberately detaches into its own session can keep running inside the sandbox, and its later changes are not in the undo history.
+- **Folder ACLs and folder modification times** are not put back. A folder's permissions, flags and extended attributes are.
+- **A hard link that already pointed outside the allowed folders.** Writing through it changes the file outside too, and undo puts back only the name inside. Hard links between two files inside come back as two separate copies with the same contents.
+- **Names that differ only in case.** If a file tool writes `FILE.txt` while `file.txt` exists, undo brings back the old contents under the name `FILE.txt`.
+- **A disk mounted inside an allowed folder.** The check that files sit on APFS looks only at the top of each allowed folder, so a disk mounted below it could be compared with coarser times. This comes from reading the code and has not been tested.
+- **Saved copies are kept.** Snapshots, and every version undo moves aside, stay in `~/.undoclaw/snapshots` until you delete them. Clones share disk blocks with the originals, so this costs space only for data that later changed, but nothing cleans it up for you.
+- **Undo while a change is running.** Undo does nothing then. The reply says a change is in progress and asks you to send `undo` again when it ends.
 
 ## How it works
 
@@ -217,7 +228,7 @@ A server's actions happen outside the Mac, where undo cannot reach, so every too
 | In chat | Does |
 |---|---|
 | `undo`, `undo 3` | undo the last action, or the last 3 |
-| `undo! 3` | undo even if a file changed since (loses that later change) |
+| `undo! 3` | undo even if a file changed since (that later change is kept in a folder undo names) |
 | `history` | list recent actions |
 | `/cost` | what the assistant has cost today, this month and in total |
 | `/new` | start a new conversation, which also clears the flag for text from outside |

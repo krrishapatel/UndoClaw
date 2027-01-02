@@ -171,7 +171,7 @@ func (g *Gateway) approve(ctx context.Context, tool string, call *tools.Call, re
 const help = `Commands:
 undo          undo the last change
 undo 3        undo the last 3 changes
-undo! 3       undo even if a file changed since (overwrites that change)
+undo! 3       undo even if a file changed since (that change is kept in a folder undo names)
 history       list recent changes
 /cost         what the assistant has cost today and this month
 /new          start a fresh conversation (also clears the untrusted-text flag)
@@ -197,6 +197,15 @@ func (g *Gateway) command(id string, c *chat, text string) (string, bool) {
 		}
 		return s, true
 	case "/new":
+		// The running turn holds the conversation until it ends, and
+		// clearing the untrusted-text flag under it would be unsafe, so
+		// /new waits for the turn instead of blocking.
+		g.mu.Lock()
+		busy := c.busy
+		g.mu.Unlock()
+		if busy {
+			return "Still working on the last message. Send /new again when it's done.", true
+		}
 		c.session.Reset()
 		return "Started a new conversation.", true
 	case "history", "/history":
@@ -227,9 +236,12 @@ func (g *Gateway) command(id string, c *chat, text string) (string, bool) {
 
 func (g *Gateway) undo(n int, force bool) string {
 	res, err := undo.Last(g.Journal, g.Store, n, force)
+	if errors.Is(err, undo.ErrBusy) {
+		return "A change is being made right now. Send undo again when it finishes."
+	}
 	var conflict *undo.ConflictError
 	if errors.As(err, &conflict) {
-		return fmt.Sprintf("Did not undo anything: %s was changed after the assistant changed it (%s). Send undo! %d to undo anyway and lose that later change.",
+		return fmt.Sprintf("Did not undo anything: %s was changed after the assistant changed it (%s). Send undo! %d to undo anyway; the later change will be kept in a folder undo names.",
 			strings.Join(conflict.Paths, ", "), conflict.Action.Summary, n)
 	}
 	if err != nil {
@@ -248,6 +260,9 @@ func (g *Gateway) undo(n int, force bool) string {
 			continue
 		}
 		fmt.Fprintf(&b, "Can't undo (it reached outside this computer): %s\n", a.Summary)
+	}
+	if res.Kept != "" {
+		fmt.Fprintf(&b, "The versions undo replaced are saved in %s\n", res.Kept)
 	}
 	return strings.TrimSpace(b.String())
 }
@@ -276,6 +291,8 @@ func (g *Gateway) history(n int) string {
 			mark = " (undone)"
 		case a.Status == journal.Failed:
 			mark = " (failed, rolled back)"
+		case a.Status == journal.Running:
+			mark = " (stopped partway)"
 		case a.External:
 			mark = " (can't be undone)"
 		}

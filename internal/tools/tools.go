@@ -41,6 +41,7 @@ type Output struct {
 type Call struct {
 	Summary  string   // one line for the user, e.g. "delete ~/notes/old"
 	Paths    []string // absolute paths that may change; snapshotted first
+	Narrow   bool     // after running, keep only the parts of Paths that changed (for shell commands)
 	Mutates  bool     // changes something on disk
 	External bool     // has an effect outside the disk; cannot be undone
 	Run      func(ctx context.Context) (Output, error)
@@ -146,7 +147,7 @@ func (x *Executor) Call(ctx context.Context, name string, input json.RawMessage,
 	if call.Mutates || call.External {
 		_, err = x.Journal.Record(x.Store, journal.Entry{
 			Session: x.Session, Tool: name, Summary: call.Summary, External: call.External,
-		}, call.Paths, run)
+		}, call.Paths, call.Narrow, run)
 	} else {
 		err = run()
 	}
